@@ -1838,14 +1838,28 @@
     };
     const desktopPhotoSize = clampPhotoSize(settings.heroPhotoSizeDesktop, 100, 400, defaults.heroPhotoSizeDesktop || 176);
     const mobilePhotoSize = clampPhotoSize(settings.heroPhotoSizeMobile, 80, 350, defaults.heroPhotoSizeMobile || 138);
-    const contactWidthDesktop = clampPhotoSize(settings.contactPhotoWidthDesktop, 160, 420, defaults.contactPhotoWidthDesktop || 360);
-    const contactHeightDesktop = clampPhotoSize(settings.contactPhotoHeightDesktop, 140, 480, defaults.contactPhotoHeightDesktop || 440);
-    const contactWidthMobile = clampPhotoSize(settings.contactPhotoWidthMobile, 140, 360, defaults.contactPhotoWidthMobile || 300);
-    const contactHeightMobile = clampPhotoSize(settings.contactPhotoHeightMobile, 140, 420, defaults.contactPhotoHeightMobile || 380);
+    const contactWidthDesktop = clampPhotoSize(settings.contactPhotoWidthDesktop, 140, 420, defaults.contactPhotoWidthDesktop || 200);
+    const contactHeightDesktop = clampPhotoSize(settings.contactPhotoHeightDesktop, 140, 480, defaults.contactPhotoHeightDesktop || 200);
+    const contactWidthMobile = clampPhotoSize(settings.contactPhotoWidthMobile, 120, 360, defaults.contactPhotoWidthMobile || 168);
+    const contactHeightMobile = clampPhotoSize(settings.contactPhotoHeightMobile, 120, 420, defaults.contactPhotoHeightMobile || 168);
+    const contactAvatarDesktop = clampPhotoSize(Math.min(contactWidthDesktop, contactHeightDesktop), 120, 260, 200);
+    const contactAvatarMobile = clampPhotoSize(Math.min(contactWidthMobile, contactHeightMobile), 100, 220, 168);
     const contactPosXDesktop = clampPhotoSize(settings.contactPhotoPosXDesktop, 0, 100, defaults.contactPhotoPosXDesktop ?? 50);
     const contactPosYDesktop = clampPhotoSize(settings.contactPhotoPosYDesktop, 0, 100, defaults.contactPhotoPosYDesktop ?? 50);
     const contactPosXMobile = clampPhotoSize(settings.contactPhotoPosXMobile, 0, 100, defaults.contactPhotoPosXMobile ?? 50);
     const contactPosYMobile = clampPhotoSize(settings.contactPhotoPosYMobile, 0, 100, defaults.contactPhotoPosYMobile ?? 50);
+    const defaultContactOrder = ['image', 'name', 'designation', 'social'];
+    const rawContactOrder = Array.isArray(settings.contactCardOrder) ? settings.contactCardOrder : defaultContactOrder;
+    const validContactOrder = defaultContactOrder.every((key) => rawContactOrder.includes(key)) && rawContactOrder.length === 4
+      ? rawContactOrder
+      : defaultContactOrder;
+    const normalizeContactAlign = (value, fallback) => (
+      ['left', 'center', 'right'].includes(value) ? value : fallback
+    );
+    const alignToFlex = { left: 'flex-start', center: 'center', right: 'flex-end' };
+    const nameAlign = normalizeContactAlign(settings.contactNameAlign, defaults.contactNameAlign || 'left');
+    const designationAlign = normalizeContactAlign(settings.contactDesignationAlign, defaults.contactDesignationAlign || 'left');
+    const socialAlign = normalizeContactAlign(settings.contactSocialAlign, defaults.contactSocialAlign || 'left');
     if (document.body) {
       document.body.style.setProperty('--hero-photo-size-desktop', `${desktopPhotoSize}px`);
       document.body.style.setProperty('--hero-photo-size-mobile', `${mobilePhotoSize}px`);
@@ -1853,12 +1867,25 @@
       document.body.style.setProperty('--contact-photo-height-desktop', `${contactHeightDesktop}px`);
       document.body.style.setProperty('--contact-photo-width-mobile', `${contactWidthMobile}px`);
       document.body.style.setProperty('--contact-photo-height-mobile', `${contactHeightMobile}px`);
+      document.body.style.setProperty('--contact-avatar-size-desktop', `${contactAvatarDesktop}px`);
+      document.body.style.setProperty('--contact-avatar-size-mobile', `${contactAvatarMobile}px`);
       document.body.style.setProperty('--contact-photo-pos-x-desktop', `${contactPosXDesktop}%`);
       document.body.style.setProperty('--contact-photo-pos-x-desktop-ratio', (contactPosXDesktop / 100).toFixed(4));
       document.body.style.setProperty('--contact-photo-pos-y-desktop', `${contactPosYDesktop}%`);
       document.body.style.setProperty('--contact-photo-pos-x-mobile', `${contactPosXMobile}%`);
       document.body.style.setProperty('--contact-photo-pos-x-mobile-ratio', (contactPosXMobile / 100).toFixed(4));
       document.body.style.setProperty('--contact-photo-pos-y-mobile', `${contactPosYMobile}%`);
+      document.body.style.setProperty('--contact-image-order', String(validContactOrder.indexOf('image') + 1));
+      document.body.style.setProperty('--contact-name-order', String(validContactOrder.indexOf('name') + 1));
+      document.body.style.setProperty('--contact-designation-order', String(validContactOrder.indexOf('designation') + 1));
+      document.body.style.setProperty('--contact-social-order', String(validContactOrder.indexOf('social') + 1));
+      document.body.style.setProperty('--contact-name-align', nameAlign);
+      document.body.style.setProperty('--contact-name-justify', alignToFlex[nameAlign]);
+      document.body.style.setProperty('--contact-designation-align', designationAlign);
+      document.body.style.setProperty('--contact-designation-justify', alignToFlex[designationAlign]);
+      document.body.style.setProperty('--contact-social-align', socialAlign);
+      document.body.style.setProperty('--contact-social-justify', alignToFlex[socialAlign]);
+      document.body.style.setProperty('--contact-social-align-self', alignToFlex[socialAlign]);
     }
     if (contactProfilePhoto) {
       contactProfilePhoto.alt = `Contact section image for ${settings.name || defaults.name || 'Koppala Naveen'}`;

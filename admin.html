@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=research-management-1" />
-  <link rel="stylesheet" href="admin.css?v=contact-zoom-out-1" />
+  <link rel="stylesheet" href="admin.css?v=contact-circular-1" />
   <link rel="stylesheet" href="image-cropper.css?v=cropper-1" />
 </head>
 <body class="admin-page">
@@ -541,7 +541,7 @@
                   <h3>Contact Section Image</h3>
                   <p class="field-help">Upload, crop, and size an independent image for the public Contact section card. Does not affect the Hero profile photo.</p>
                 </div>
-                <span class="hero-photo-size-status" id="contactPhotoSizeStatus" role="status" aria-live="polite">Saved: Desktop 360×240 · Mobile 300×200</span>
+                <span class="hero-photo-size-status" id="contactPhotoSizeStatus" role="status" aria-live="polite">Saved: Desktop 200×200 · Mobile 168×168</span>
               </div>
               <div class="profile-management">
                 <div id="managerContactPhotoCurrent" class="manager-photo-current contact-photo-current"></div>
@@ -565,35 +565,35 @@
                   <div class="hero-photo-slider-group">
                     <div class="hero-photo-slider-label-row">
                       <label for="contactPhotoWidthDesktopInput">Desktop image width</label>
-                      <output class="hero-photo-size-value" id="contactPhotoWidthDesktopValue" for="contactPhotoWidthDesktopInput">360px</output>
+                      <output class="hero-photo-size-value" id="contactPhotoWidthDesktopValue" for="contactPhotoWidthDesktopInput">200px</output>
                     </div>
-                    <input class="hero-photo-range" id="contactPhotoWidthDesktopInput" type="range" min="160" max="420" step="5" value="360" />
+                    <input class="hero-photo-range" id="contactPhotoWidthDesktopInput" type="range" min="140" max="420" step="5" value="200" />
                     <div class="hero-photo-slider-label-row">
-                      <label for="contactPhotoHeightDesktopInput">Desktop max image height</label>
-                      <output class="hero-photo-size-value" id="contactPhotoHeightDesktopValue" for="contactPhotoHeightDesktopInput">440px</output>
+                      <label for="contactPhotoHeightDesktopInput">Desktop image height</label>
+                      <output class="hero-photo-size-value" id="contactPhotoHeightDesktopValue" for="contactPhotoHeightDesktopInput">200px</output>
                     </div>
-                    <input class="hero-photo-range" id="contactPhotoHeightDesktopInput" type="range" min="140" max="480" step="5" value="440" />
+                    <input class="hero-photo-range" id="contactPhotoHeightDesktopInput" type="range" min="140" max="480" step="5" value="200" />
                     <div class="hero-photo-range-scale" aria-hidden="true">
-                      <span>Min: 160×140</span>
-                      <span>Default: 360×440</span>
-                      <span>Max: 420×480</span>
+                      <span>Min: 140×140</span>
+                      <span>Default: 200×200</span>
+                      <span>Circle cap: 260px</span>
                     </div>
                   </div>
                   <div class="hero-photo-slider-group">
                     <div class="hero-photo-slider-label-row">
                       <label for="contactPhotoWidthMobileInput">Mobile image width</label>
-                      <output class="hero-photo-size-value" id="contactPhotoWidthMobileValue" for="contactPhotoWidthMobileInput">300px</output>
+                      <output class="hero-photo-size-value" id="contactPhotoWidthMobileValue" for="contactPhotoWidthMobileInput">168px</output>
                     </div>
-                    <input class="hero-photo-range" id="contactPhotoWidthMobileInput" type="range" min="140" max="360" step="5" value="300" />
+                    <input class="hero-photo-range" id="contactPhotoWidthMobileInput" type="range" min="120" max="360" step="5" value="168" />
                     <div class="hero-photo-slider-label-row">
-                      <label for="contactPhotoHeightMobileInput">Mobile max image height</label>
-                      <output class="hero-photo-size-value" id="contactPhotoHeightMobileValue" for="contactPhotoHeightMobileInput">380px</output>
+                      <label for="contactPhotoHeightMobileInput">Mobile image height</label>
+                      <output class="hero-photo-size-value" id="contactPhotoHeightMobileValue" for="contactPhotoHeightMobileInput">168px</output>
                     </div>
-                    <input class="hero-photo-range" id="contactPhotoHeightMobileInput" type="range" min="140" max="420" step="5" value="380" />
+                    <input class="hero-photo-range" id="contactPhotoHeightMobileInput" type="range" min="120" max="420" step="5" value="168" />
                     <div class="hero-photo-range-scale" aria-hidden="true">
-                      <span>Min: 140×140</span>
-                      <span>Default: 300×380</span>
-                      <span>Max: 360×420</span>
+                      <span>Min: 120×120</span>
+                      <span>Default: 168×168</span>
+                      <span>Circle cap: 220px</span>
                     </div>
                   </div>
                   <div class="hero-photo-size-actions">
@@ -687,6 +687,77 @@
                       <button class="button button-secondary" id="cancelContactPhotoPositionButton" type="button">Cancel</button>
                     </div>
                   </div>
+
+                  <div class="contact-photo-divider"></div>
+
+                  <div class="contact-content-position-section" id="contactContentPositionPanel">
+                    <div class="contact-photo-pos-header">
+                      <div>
+                        <h4>Contact Card Content Position</h4>
+                        <p class="field-help">Position Name, Designation, and Social Links independently without overlapping the circular image or each other.</p>
+                      </div>
+                      <span class="hero-photo-size-status" id="contactContentLayoutStatus" role="status" aria-live="polite">Saved: Default layout</span>
+                    </div>
+
+                    <div class="hero-photo-slider-group contact-content-block">
+                      <div class="contact-content-block-head">
+                        <span class="contact-pos-card-title">A. Name</span>
+                        <span class="contact-content-slot-badge" id="contactNameLayoutSummary">Left · Below image</span>
+                      </div>
+                      <div class="contact-content-controls-row">
+                        <div class="contact-pos-presets" role="group" aria-label="Name horizontal alignment">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="name" data-contact-align-value="left">Left</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="name" data-contact-align-value="center">Center</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="name" data-contact-align-value="right">Right</button>
+                        </div>
+                        <div class="contact-pos-presets" role="group" aria-label="Name vertical order">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-move-target="name" data-contact-move-dir="up">↑ Up</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-move-target="name" data-contact-move-dir="down">↓ Down</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="hero-photo-slider-group contact-content-block">
+                      <div class="contact-content-block-head">
+                        <span class="contact-pos-card-title">B. Designation / Subtitle</span>
+                        <span class="contact-content-slot-badge" id="contactDesignationLayoutSummary">Left · Below Name</span>
+                      </div>
+                      <div class="contact-content-controls-row">
+                        <div class="contact-pos-presets" role="group" aria-label="Designation horizontal alignment">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="designation" data-contact-align-value="left">Left</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="designation" data-contact-align-value="center">Center</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="designation" data-contact-align-value="right">Right</button>
+                        </div>
+                        <div class="contact-pos-presets" role="group" aria-label="Designation vertical order">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-move-target="designation" data-contact-move-dir="up">↑ Up</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-move-target="designation" data-contact-move-dir="down">↓ Down</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="hero-photo-slider-group contact-content-block">
+                      <div class="contact-content-block-head">
+                        <span class="contact-pos-card-title">C. Social Links</span>
+                        <span class="contact-content-slot-badge" id="contactSocialLayoutSummary">Left · Below Designation</span>
+                      </div>
+                      <div class="contact-content-controls-row">
+                        <div class="contact-pos-presets" role="group" aria-label="Social Links horizontal alignment">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="social" data-contact-align-value="left">Left</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="social" data-contact-align-value="center">Center</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-align-target="social" data-contact-align-value="right">Right</button>
+                        </div>
+                        <div class="contact-pos-presets" role="group" aria-label="Social Links vertical order">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-move-target="social" data-contact-move-dir="up">↑ Up</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-contact-move-target="social" data-contact-move-dir="down">↓ Down</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="hero-photo-size-actions">
+                      <button class="button button-primary" id="saveContactContentLayoutButton" type="button">Save Content Position</button>
+                      <button class="button button-secondary" id="resetContactContentLayoutButton" type="button">Reset to Default</button>
+                    </div>
+                  </div>
                 </div>
                 <div class="hero-photo-preview-panel contact-photo-sticky-preview">
                   <div class="hero-photo-preview-toolbar">
@@ -696,11 +767,15 @@
                       <button class="button button-secondary hero-preview-mode-btn" id="contactPhotoModeMobileBtn" data-contact-preview-mode="mobile" type="button" aria-pressed="false">Mobile</button>
                     </div>
                   </div>
-                  <div class="contact-photo-preview-stage" id="contactPhotoSizeLiveStage" data-preview-mode="desktop" style="--preview-contact-width: 360px; --preview-contact-height: 440px; --preview-contact-pos-x: 50%; --preview-contact-pos-y: 50%; --preview-contact-pos-x-ratio: 0.5;">
+                  <div class="contact-photo-preview-stage" id="contactPhotoSizeLiveStage" data-preview-mode="desktop" style="--preview-contact-avatar-size: 200px; --preview-contact-width: 200px; --preview-contact-height: 200px; --preview-contact-pos-x: 50%; --preview-contact-pos-y: 50%; --preview-contact-pos-x-ratio: 0.5;">
                     <div class="contact-preview-card" id="contactPhotoPreviewCard">
-                      <div class="contact-photo-preview-frame" id="contactPhotoSizePreviewFrame">
-                        <img id="contactPhotoSizePreviewImg" alt="Live Contact section image preview" hidden />
-                        <span class="contact-photo-preview-placeholder" id="contactPhotoSizePreviewPlaceholder">KN</span>
+                      <div class="contact-preview-avatar-stage" id="contactPreviewAvatarStage">
+                        <div class="contact-preview-orbit contact-preview-orbit-outer" aria-hidden="true"></div>
+                        <div class="contact-preview-orbit contact-preview-orbit-inner" aria-hidden="true"></div>
+                        <div class="contact-photo-preview-frame" id="contactPhotoSizePreviewFrame">
+                          <img id="contactPhotoSizePreviewImg" alt="Live Contact section image preview" hidden />
+                          <span class="contact-photo-preview-placeholder" id="contactPhotoSizePreviewPlaceholder">KN</span>
+                        </div>
                       </div>
                       <div class="contact-preview-card-summary">
                         <strong id="contactPreviewCardName">Koppala Naveen</strong>
@@ -710,7 +785,7 @@
                     </div>
                   </div>
                   <div class="hero-photo-preview-meta">
-                    <span class="hero-photo-preview-badge" id="contactPhotoSizePreviewLabel">Desktop: 360px × 440px · Pos 50% 50%</span>
+                    <span class="hero-photo-preview-badge" id="contactPhotoSizePreviewLabel">Desktop: 200px circle · Pos 50% 50%</span>
                     <span class="hero-photo-preview-note">Matches public Contact card</span>
                   </div>
                 </div>
@@ -1041,12 +1116,12 @@
     <button id="viewProfilePhotoButton" type="button" hidden>View profile photo</button>
   </div>
 
-  <script src="portfolio-defaults.js?v=contact-aspect-fix-1"></script>
+  <script src="portfolio-defaults.js?v=contact-circular-1"></script>
   <script src="portfolio-store.js?v=footer-favicon-social-1"></script>
   <script src="portfolio-research.js?v=research-management-1"></script>
   <script src="portfolio-backup.js?v=footer-favicon-social-1"></script>
   <script src="image-cropper.js?v=cropper-1"></script>
-  <script src="admin-auth.js?v=contact-zoom-out-1"></script>
+  <script src="admin-auth.js?v=contact-circular-1"></script>
   <script src="admin-ui.js?v=admin-redesign-2"></script>
 </body>
 </html>

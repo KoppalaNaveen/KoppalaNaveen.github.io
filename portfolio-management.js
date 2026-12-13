@@ -1238,24 +1238,30 @@
     syncHeroPhotoSizePreview();
   }
 
-  const CONTACT_WIDTH_DESKTOP_MIN = 160;
+  const CONTACT_WIDTH_DESKTOP_MIN = 140;
   const CONTACT_WIDTH_DESKTOP_MAX = 420;
-  const CONTACT_WIDTH_DESKTOP_DEFAULT = Number(defaultSettings.contactPhotoWidthDesktop) || 360;
+  const CONTACT_WIDTH_DESKTOP_DEFAULT = Number(defaultSettings.contactPhotoWidthDesktop) || 200;
   const CONTACT_HEIGHT_DESKTOP_MIN = 140;
   const CONTACT_HEIGHT_DESKTOP_MAX = 480;
-  const CONTACT_HEIGHT_DESKTOP_DEFAULT = Number(defaultSettings.contactPhotoHeightDesktop) || 440;
-  const CONTACT_WIDTH_MOBILE_MIN = 140;
+  const CONTACT_HEIGHT_DESKTOP_DEFAULT = Number(defaultSettings.contactPhotoHeightDesktop) || 200;
+  const CONTACT_WIDTH_MOBILE_MIN = 120;
   const CONTACT_WIDTH_MOBILE_MAX = 360;
-  const CONTACT_WIDTH_MOBILE_DEFAULT = Number(defaultSettings.contactPhotoWidthMobile) || 300;
-  const CONTACT_HEIGHT_MOBILE_MIN = 140;
+  const CONTACT_WIDTH_MOBILE_DEFAULT = Number(defaultSettings.contactPhotoWidthMobile) || 168;
+  const CONTACT_HEIGHT_MOBILE_MIN = 120;
   const CONTACT_HEIGHT_MOBILE_MAX = 420;
-  const CONTACT_HEIGHT_MOBILE_DEFAULT = Number(defaultSettings.contactPhotoHeightMobile) || 380;
+  const CONTACT_HEIGHT_MOBILE_DEFAULT = Number(defaultSettings.contactPhotoHeightMobile) || 168;
   const CONTACT_POS_MIN = 0;
   const CONTACT_POS_MAX = 100;
   const CONTACT_POS_X_DESKTOP_DEFAULT = Number.isFinite(Number(defaultSettings.contactPhotoPosXDesktop)) ? Number(defaultSettings.contactPhotoPosXDesktop) : 50;
   const CONTACT_POS_Y_DESKTOP_DEFAULT = Number.isFinite(Number(defaultSettings.contactPhotoPosYDesktop)) ? Number(defaultSettings.contactPhotoPosYDesktop) : 50;
   const CONTACT_POS_X_MOBILE_DEFAULT = Number.isFinite(Number(defaultSettings.contactPhotoPosXMobile)) ? Number(defaultSettings.contactPhotoPosXMobile) : 50;
   const CONTACT_POS_Y_MOBILE_DEFAULT = Number.isFinite(Number(defaultSettings.contactPhotoPosYMobile)) ? Number(defaultSettings.contactPhotoPosYMobile) : 50;
+  const DEFAULT_CONTACT_CARD_ORDER = Array.isArray(defaultSettings.contactCardOrder) && defaultSettings.contactCardOrder.length === 4
+    ? [...defaultSettings.contactCardOrder]
+    : ['image', 'name', 'designation', 'social'];
+  const DEFAULT_CONTACT_NAME_ALIGN = defaultSettings.contactNameAlign || 'left';
+  const DEFAULT_CONTACT_DESIGNATION_ALIGN = defaultSettings.contactDesignationAlign || 'left';
+  const DEFAULT_CONTACT_SOCIAL_ALIGN = defaultSettings.contactSocialAlign || 'left';
   let contactPhotoPreviewMode = 'desktop';
   let savedContactWidthDesktop = CONTACT_WIDTH_DESKTOP_DEFAULT;
   let savedContactHeightDesktop = CONTACT_HEIGHT_DESKTOP_DEFAULT;
@@ -1265,6 +1271,59 @@
   let savedContactPosYDesktop = CONTACT_POS_Y_DESKTOP_DEFAULT;
   let savedContactPosXMobile = CONTACT_POS_X_MOBILE_DEFAULT;
   let savedContactPosYMobile = CONTACT_POS_Y_MOBILE_DEFAULT;
+  let savedContactCardOrder = [...DEFAULT_CONTACT_CARD_ORDER];
+  let savedContactNameAlign = DEFAULT_CONTACT_NAME_ALIGN;
+  let savedContactDesignationAlign = DEFAULT_CONTACT_DESIGNATION_ALIGN;
+  let savedContactSocialAlign = DEFAULT_CONTACT_SOCIAL_ALIGN;
+  let draftContactCardOrder = [...DEFAULT_CONTACT_CARD_ORDER];
+  let draftContactNameAlign = DEFAULT_CONTACT_NAME_ALIGN;
+  let draftContactDesignationAlign = DEFAULT_CONTACT_DESIGNATION_ALIGN;
+  let draftContactSocialAlign = DEFAULT_CONTACT_SOCIAL_ALIGN;
+
+  function normalizeContactOrder(rawOrder) {
+    const allowed = ['image', 'name', 'designation', 'social'];
+    if (Array.isArray(rawOrder) && rawOrder.length === 4 && allowed.every((k) => rawOrder.includes(k))) {
+      return [...rawOrder];
+    }
+    return [...DEFAULT_CONTACT_CARD_ORDER];
+  }
+
+  function normalizeContactContentAlign(value, fallback = 'left') {
+    return ['left', 'center', 'right'].includes(value) ? value : fallback;
+  }
+
+  function createContactPreviewPill(platformId, labelText) {
+    const pill = createElement('span', 'contact-preview-pill');
+    if (platformId) pill.dataset.platform = platformId;
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('aria-hidden', 'true');
+    if (platformId === 'github') {
+      const path = document.createElementNS(svgNs, 'path');
+      path.setAttribute('fill', 'currentColor');
+      path.setAttribute('d', 'M12 2C6.475 2 2 6.475 2 12a10.01 10.01 0 0 0 6.838 9.488c.5.087.687-.213.687-.476 0-.237-.012-1.024-.012-1.862-2.513.462-3.163-.613-3.363-1.175a3.64 3.64 0 0 0-1.025-1.413c-.35-.187-.85-.65-.012-.662a2 2 0 0 1 1.537 1.025 2.137 2.137 0 0 0 2.913.825 2.16 2.16 0 0 1 .637-1.337c-2.225-.25-4.55-1.113-4.55-4.938 0-1.088.387-1.987 1.025-2.687-.1-.25-.45-1.275.1-2.65 0 0 .837-.263 2.75 1.025a9.42 9.42 0 0 1 5 0c1.912-1.3 2.75-1.025 2.75-1.025.55 1.375.2 2.4.1 2.65.637.7 1.025 1.587 1.025 2.687 0 3.838-2.338 4.688-4.563 4.938.363.312.675.912.675 1.85 0 1.337-.012 2.412-.012 2.75 0 .262.187.575.687.475A10.01 10.01 0 0 0 22 12c0-5.525-4.475-10-10-10z');
+      svg.append(path);
+    } else if (platformId === 'linkedin') {
+      const path = document.createElementNS(svgNs, 'path');
+      path.setAttribute('fill', 'currentColor');
+      path.setAttribute('d', 'M19 3A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3H19M18.5 18.5V13.2A3.26 3.26 0 0 0 15.24 9.94C14.39 9.94 13.4 10.46 12.92 11.24V10.13H10.13V18.5H12.92V13.57C12.92 12.8 13.54 12.17 14.31 12.17A1.4 1.4 0 0 1 15.71 13.57V18.5H18.5M6.88 8.56A1.68 1.68 0 0 0 8.56 6.88C8.56 5.95 7.81 5.19 6.88 5.19A1.69 1.69 0 0 0 5.19 6.88C5.19 7.81 5.95 8.56 6.88 8.56M8.27 18.5V10.13H5.5V18.5H8.27Z');
+      svg.append(path);
+    } else {
+      const circle = document.createElementNS(svgNs, 'circle');
+      circle.setAttribute('cx', '12');
+      circle.setAttribute('cy', '12');
+      circle.setAttribute('r', '9');
+      circle.setAttribute('fill', 'none');
+      circle.setAttribute('stroke', 'currentColor');
+      circle.setAttribute('stroke-width', '1.8');
+      svg.append(circle);
+    }
+    pill.append(svg, createElement('span', '', labelText));
+    return pill;
+  }
 
   function syncContactPhotoSizePreview() {
     const wDesktopInput = document.getElementById('contactPhotoWidthDesktopInput');
@@ -1335,14 +1394,69 @@
     const isMobileMode = contactPhotoPreviewMode === 'mobile';
     const activeWidth = isMobileMode ? wMobile : wDesktop;
     const activeHeight = isMobileMode ? hMobile : hDesktop;
+    const activeAvatarSize = isMobileMode
+      ? clampHeroPhotoSize(Math.min(wMobile, hMobile), 100, 220, 168)
+      : clampHeroPhotoSize(Math.min(wDesktop, hDesktop), 120, 260, 200);
     const activePosX = isMobileMode ? posXMobile : posXDesktop;
     const activePosY = isMobileMode ? posYMobile : posYDesktop;
+    const alignToFlex = { left: 'flex-start', center: 'center', right: 'flex-end' };
     stage.dataset.previewMode = contactPhotoPreviewMode;
+    stage.style.setProperty('--preview-contact-avatar-size', `${activeAvatarSize}px`);
     stage.style.setProperty('--preview-contact-width', `${activeWidth}px`);
     stage.style.setProperty('--preview-contact-height', `${activeHeight}px`);
     stage.style.setProperty('--preview-contact-pos-x', `${activePosX}%`);
     stage.style.setProperty('--preview-contact-pos-x-ratio', (activePosX / 100).toFixed(4));
     stage.style.setProperty('--preview-contact-pos-y', `${activePosY}%`);
+    stage.style.setProperty('--preview-contact-image-order', String(draftContactCardOrder.indexOf('image') + 1));
+    stage.style.setProperty('--preview-contact-name-order', String(draftContactCardOrder.indexOf('name') + 1));
+    stage.style.setProperty('--preview-contact-designation-order', String(draftContactCardOrder.indexOf('designation') + 1));
+    stage.style.setProperty('--preview-contact-social-order', String(draftContactCardOrder.indexOf('social') + 1));
+    stage.style.setProperty('--preview-contact-name-align', draftContactNameAlign);
+    stage.style.setProperty('--preview-contact-name-justify', alignToFlex[draftContactNameAlign]);
+    stage.style.setProperty('--preview-contact-designation-align', draftContactDesignationAlign);
+    stage.style.setProperty('--preview-contact-designation-justify', alignToFlex[draftContactDesignationAlign]);
+    stage.style.setProperty('--preview-contact-social-justify', alignToFlex[draftContactSocialAlign]);
+
+    const alignStateMap = {
+      name: draftContactNameAlign,
+      designation: draftContactDesignationAlign,
+      social: draftContactSocialAlign
+    };
+    document.querySelectorAll('[data-contact-align-target]').forEach((button) => {
+      const target = button.dataset.contactAlignTarget;
+      const val = button.dataset.contactAlignValue;
+      button.classList.toggle('is-active', alignStateMap[target] === val);
+    });
+    document.querySelectorAll('[data-contact-move-target]').forEach((button) => {
+      const target = button.dataset.contactMoveTarget;
+      const dir = button.dataset.contactMoveDir;
+      const idx = draftContactCardOrder.indexOf(target);
+      button.disabled = (dir === 'up' && idx <= 0) || (dir === 'down' && idx >= draftContactCardOrder.length - 1);
+    });
+    const describeSlot = (key, align) => {
+      const idx = draftContactCardOrder.indexOf(key);
+      const imageIdx = draftContactCardOrder.indexOf('image');
+      const alignLabel = align.charAt(0).toUpperCase() + align.slice(1);
+      const rel = idx < imageIdx ? 'Above image' : 'Below image';
+      return `${alignLabel} · Slot #${idx + 1} (${rel})`;
+    };
+    const nameLayoutSummary = document.getElementById('contactNameLayoutSummary');
+    const designationLayoutSummary = document.getElementById('contactDesignationLayoutSummary');
+    const socialLayoutSummary = document.getElementById('contactSocialLayoutSummary');
+    if (nameLayoutSummary) nameLayoutSummary.textContent = describeSlot('name', draftContactNameAlign);
+    if (designationLayoutSummary) designationLayoutSummary.textContent = describeSlot('designation', draftContactDesignationAlign);
+    if (socialLayoutSummary) socialLayoutSummary.textContent = describeSlot('social', draftContactSocialAlign);
+
+    const contentLayoutBadge = document.getElementById('contactContentLayoutStatus');
+    if (contentLayoutBadge) {
+      const layoutDirty = draftContactNameAlign !== savedContactNameAlign
+        || draftContactDesignationAlign !== savedContactDesignationAlign
+        || draftContactSocialAlign !== savedContactSocialAlign
+        || draftContactCardOrder.join(',') !== savedContactCardOrder.join(',');
+      contentLayoutBadge.classList.toggle('is-dirty', layoutDirty);
+      contentLayoutBadge.classList.toggle('is-saved', !layoutDirty);
+      contentLayoutBadge.textContent = layoutDirty ? 'Unsaved layout changes' : 'Saved layout';
+    }
 
     const settingsForm = document.getElementById('settingsForm');
     const previewCardName = document.getElementById('contactPreviewCardName');
@@ -1362,17 +1476,19 @@
       const li = settingsForm && settingsForm.elements.linkedin ? settingsForm.elements.linkedin.value.trim() : '';
       const pubUrl = settingsForm && settingsForm.elements.publicUrl ? settingsForm.elements.publicUrl.value.trim() : '';
       const pubLabel = settingsForm && settingsForm.elements.publicContactLabel ? settingsForm.elements.publicContactLabel.value.trim() : '';
-      if (gh) pills.push('GitHub ↗');
-      if (li) pills.push('LinkedIn ↗');
-      if (pubUrl) pills.push(`${pubLabel || 'Public contact link'} ↗`);
-      if (!pills.length) pills.push('Social links appear here');
-      previewCardLinks.replaceChildren(...pills.map((label) => createElement('span', 'contact-preview-pill', label)));
+      if (gh) pills.push(createContactPreviewPill('github', 'GitHub'));
+      if (li) pills.push(createContactPreviewPill('linkedin', 'LinkedIn'));
+      if (pubUrl) pills.push(createContactPreviewPill('website', pubLabel || 'Public link'));
+      if (!pills.length) {
+        pills.push(createContactPreviewPill('github', 'GitHub'), createContactPreviewPill('linkedin', 'LinkedIn'));
+      }
+      previewCardLinks.replaceChildren(...pills);
     }
 
     if (previewLabel) {
       previewLabel.textContent = isMobileMode
-        ? `Mobile: ${wMobile}px × ${hMobile}px · Pos ${posXMobile}% ${posYMobile}%`
-        : `Desktop: ${wDesktop}px × ${hDesktop}px · Pos ${posXDesktop}% ${posYDesktop}%`;
+        ? `Mobile: ${activeAvatarSize}px circle · Pos ${posXMobile}% ${posYMobile}%`
+        : `Desktop: ${activeAvatarSize}px circle · Pos ${posXDesktop}% ${posYDesktop}%`;
     }
 
     if (desktopBtn) {
@@ -1498,6 +1614,19 @@
     syncContactPhotoSizePreview();
   }
 
+  function applyContactContentLayoutSettings(settings) {
+    const profileSettings = { ...defaultSettings, ...(settings || {}) };
+    savedContactCardOrder = normalizeContactOrder(profileSettings.contactCardOrder);
+    savedContactNameAlign = normalizeContactContentAlign(profileSettings.contactNameAlign, DEFAULT_CONTACT_NAME_ALIGN);
+    savedContactDesignationAlign = normalizeContactContentAlign(profileSettings.contactDesignationAlign, DEFAULT_CONTACT_DESIGNATION_ALIGN);
+    savedContactSocialAlign = normalizeContactContentAlign(profileSettings.contactSocialAlign, DEFAULT_CONTACT_SOCIAL_ALIGN);
+    draftContactCardOrder = [...savedContactCardOrder];
+    draftContactNameAlign = savedContactNameAlign;
+    draftContactDesignationAlign = savedContactDesignationAlign;
+    draftContactSocialAlign = savedContactSocialAlign;
+    syncContactPhotoSizePreview();
+  }
+
   async function renderContactPhoto() {
     const asset = await PortfolioStore.getContactPhoto();
     revokeObjectUrl(contactPhotoSavedUrl);
@@ -1571,6 +1700,7 @@
     applyHeroPhotoSizeSettings(profileSettings);
     applyContactPhotoSizeSettings(profileSettings);
     applyContactPhotoPositionSettings(profileSettings);
+    applyContactContentLayoutSettings(profileSettings);
     form.elements.name.value = profileSettings.name || '';
     form.elements.professionalTitle.value = profileSettings.professionalTitle || '';
     form.elements.heroKicker.value = profileSettings.heroKicker || '';
@@ -2219,6 +2349,63 @@
         });
         showToast('Contact image positions saved in this browser.', false);
       }, 'Could not save Contact image positions.');
+    });
+  }
+
+  document.querySelectorAll('[data-contact-align-target]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const target = button.dataset.contactAlignTarget;
+      const align = normalizeContactContentAlign(button.dataset.contactAlignValue, 'left');
+      if (target === 'name') draftContactNameAlign = align;
+      else if (target === 'designation') draftContactDesignationAlign = align;
+      else if (target === 'social') draftContactSocialAlign = align;
+      syncContactPhotoSizePreview();
+    });
+  });
+
+  document.querySelectorAll('[data-contact-move-target]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const target = button.dataset.contactMoveTarget;
+      const dir = button.dataset.contactMoveDir;
+      const idx = draftContactCardOrder.indexOf(target);
+      if (idx === -1) return;
+      const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= draftContactCardOrder.length) return;
+      const next = [...draftContactCardOrder];
+      [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+      draftContactCardOrder = next;
+      syncContactPhotoSizePreview();
+    });
+  });
+
+  const resetContactContentLayoutBtn = document.getElementById('resetContactContentLayoutButton');
+  if (resetContactContentLayoutBtn) {
+    resetContactContentLayoutBtn.addEventListener('click', () => {
+      draftContactCardOrder = [...DEFAULT_CONTACT_CARD_ORDER];
+      draftContactNameAlign = DEFAULT_CONTACT_NAME_ALIGN;
+      draftContactDesignationAlign = DEFAULT_CONTACT_DESIGNATION_ALIGN;
+      draftContactSocialAlign = DEFAULT_CONTACT_SOCIAL_ALIGN;
+      syncContactPhotoSizePreview();
+      showToast('Contact card layout reset to default preview. Click Save Content Position to persist.', false);
+    });
+  }
+
+  const saveContactContentLayoutBtn = document.getElementById('saveContactContentLayoutButton');
+  if (saveContactContentLayoutBtn) {
+    saveContactContentLayoutBtn.addEventListener('click', () => {
+      runSafely(async () => {
+        const previous = await PortfolioStore.getPortfolioSettings();
+        const updated = {
+          ...previous,
+          contactCardOrder: [...draftContactCardOrder],
+          contactNameAlign: draftContactNameAlign,
+          contactDesignationAlign: draftContactDesignationAlign,
+          contactSocialAlign: draftContactSocialAlign
+        };
+        await PortfolioStore.savePortfolioSettings(updated);
+        applyContactContentLayoutSettings(updated);
+        showToast('Contact card content position saved in this browser.', false);
+      }, 'Could not save Contact card content position.');
     });
   }
 

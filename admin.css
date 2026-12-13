@@ -2192,10 +2192,12 @@ body.admin-page {
 }
 
 .admin-page .contact-photo-current img {
-  width: 240px;
-  height: 160px;
-  border-radius: 14px;
-  object-fit: contain;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 4px solid #ffffff;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
   background: var(--admin-surface-alt);
 }
 
@@ -2205,9 +2207,9 @@ body.admin-page {
 }
 
 .admin-page .contact-photo-current .photo-placeholder {
-  width: 240px;
-  height: 160px;
-  border-radius: 14px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
 }
 
 .admin-page .contact-photo-divider {
@@ -2249,6 +2251,7 @@ body.admin-page {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 8px;
   overflow: hidden;
 }
 
@@ -2257,59 +2260,106 @@ body.admin-page {
   padding: 18px;
 }
 
+.admin-page .contact-preview-avatar-stage {
+  order: var(--preview-contact-image-order, 1);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(calc(var(--preview-contact-avatar-size, 200px) + 48px), 100%);
+  aspect-ratio: 1;
+  margin-left: calc((100% - min(calc(var(--preview-contact-avatar-size, 200px) + 48px), 100%)) * var(--preview-contact-pos-x-ratio, 0.5));
+  margin-bottom: 4px;
+}
+
+.admin-page .contact-preview-orbit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.admin-page .contact-preview-orbit-outer {
+  width: 100%;
+  border: 1px dashed rgba(29, 78, 216, 0.32);
+  animation: admin-contact-orbit-cw 36s linear infinite;
+}
+
+.admin-page .contact-preview-orbit-inner {
+  width: calc(100% - 20px);
+  border: 1.5px solid rgba(17, 24, 39, 0.08);
+  border-top-color: rgba(29, 78, 216, 0.44);
+  border-right-color: rgba(17, 24, 39, 0.22);
+  animation: admin-contact-orbit-ccw 24s linear infinite;
+}
+
+@keyframes admin-contact-orbit-cw {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes admin-contact-orbit-ccw {
+  from { transform: translate(-50%, -50%) rotate(360deg); }
+  to { transform: translate(-50%, -50%) rotate(0deg); }
+}
+
 .admin-page .contact-photo-preview-frame {
   position: relative;
-  width: min(var(--preview-contact-width, 360px), 100%);
-  height: var(--preview-contact-height, 240px);
+  z-index: 2;
+  width: min(var(--preview-contact-avatar-size, 200px), calc(100% - 48px));
+  height: auto;
+  aspect-ratio: 1;
   max-width: 100%;
-  margin-left: calc((100% - min(var(--preview-contact-width, 360px), 100%)) * var(--preview-contact-pos-x-ratio, 0.5));
-  border-radius: 14px;
-  border: 1px solid rgba(20, 20, 19, 0.14);
+  margin: 0;
+  border-radius: 50%;
+  border: 4px solid #ffffff;
   background-color: #ffffff;
-  background-image:
-    linear-gradient(rgba(17, 24, 39, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(17, 24, 39, 0.03) 1px, transparent 1px);
-  background-size: 24px 24px;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.07);
+  background-image: none;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.14);
   display: grid;
   place-items: center;
   overflow: hidden;
 }
 
 .admin-page .contact-photo-preview-frame.has-contact-image {
-  display: block;
+  display: grid;
+  place-items: center;
   height: auto;
   min-height: 0;
   max-height: none;
-  overflow: visible;
-  border-style: dashed;
-  border-color: rgba(37, 99, 235, 0.34);
-  background-color: transparent;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 4px solid #ffffff;
+  background-color: #ffffff;
   background-image: none;
-  box-shadow: none;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.14);
 }
 
 .admin-page .contact-photo-preview-frame img {
-  width: auto;
+  width: 100%;
   max-width: 100%;
-  height: auto;
-  max-height: var(--preview-contact-height, 440px);
-  margin-inline: auto;
-  object-fit: contain;
-  object-position: center;
+  height: 100%;
+  max-height: 100%;
+  margin: 0;
+  object-fit: cover;
+  object-position: var(--preview-contact-pos-x, 50%) var(--preview-contact-pos-y, 50%);
   transform: none;
-  border-radius: 12px;
+  border-radius: 50%;
   display: block;
 }
 
 .admin-page .contact-preview-card-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 16px 0 8px;
+  display: contents;
 }
 
 .admin-page .contact-preview-card-summary strong {
+  order: var(--preview-contact-name-order, 2);
+  align-self: var(--preview-contact-name-justify, flex-start);
+  text-align: var(--preview-contact-name-align, left);
+  max-width: 100%;
+  margin: 2px 0 0;
   font-size: 19px;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -2317,6 +2367,10 @@ body.admin-page {
 }
 
 .admin-page .contact-preview-card-caption {
+  order: var(--preview-contact-designation-order, 3);
+  align-self: var(--preview-contact-designation-justify, flex-start);
+  text-align: var(--preview-contact-designation-align, left);
+  max-width: 100%;
   font-family: var(--admin-mono);
   font-size: 10px;
   letter-spacing: 0.12em;
@@ -2324,15 +2378,19 @@ body.admin-page {
 }
 
 .admin-page .contact-preview-card-links {
+  order: var(--preview-contact-social-order, 4);
+  justify-content: var(--preview-contact-social-justify, flex-start);
+  align-self: stretch;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .admin-page .contact-preview-pill {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid rgba(20, 20, 19, 0.14);
@@ -2342,20 +2400,48 @@ body.admin-page {
   font-weight: 600;
 }
 
+.admin-page .contact-preview-pill[data-platform="github"] svg {
+  color: #24292F;
+}
+
+.admin-page .contact-preview-pill[data-platform="linkedin"] svg {
+  color: #0A66C2;
+}
+
+.admin-page .contact-preview-pill[data-platform="youtube"] svg {
+  color: #FF0000;
+}
+
+.admin-page .contact-preview-pill[data-platform="instagram"] svg {
+  color: #E4405F;
+}
+
+.admin-page .contact-preview-pill[data-platform="google-scholar"] svg {
+  color: #4285F4;
+}
+
+.admin-page .contact-preview-pill[data-platform="orcid"] svg {
+  color: #A6CE39;
+}
+
+.admin-page .contact-preview-pill[data-platform="stackoverflow"] svg {
+  color: #F48024;
+}
+
 .admin-page .contact-photo-preview-frame img[hidden],
 .admin-page .contact-photo-preview-placeholder[hidden] {
   display: none;
 }
 
 .admin-page .contact-photo-preview-placeholder {
-  width: 80px;
-  height: 80px;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
   display: grid;
   place-items: center;
   background: linear-gradient(135deg, #0f172a, #1e3a8a);
   color: #ffffff;
-  font-size: 26px;
+  font-size: clamp(22px, calc(var(--preview-contact-avatar-size, 200px) * 0.24), 52px);
   font-weight: 800;
   letter-spacing: 0.04em;
 }
@@ -2369,7 +2455,7 @@ body.admin-page {
 @media (max-width: 520px) {
   .admin-page .contact-photo-current img,
   .admin-page .contact-photo-current .photo-placeholder {
-    width: 180px;
+    width: 120px;
     height: 120px;
   }
 
@@ -2520,5 +2606,53 @@ body.admin-page {
 @media (max-width: 720px) {
   .admin-page .additional-social-row {
     grid-template-columns: 1fr;
+  }
+}
+
+.admin-page .contact-content-position-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-page .contact-content-block {
+  gap: 10px;
+}
+
+.admin-page .contact-content-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-page .contact-content-slot-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--admin-accent-strong);
+  background: rgba(37, 99, 235, 0.08);
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.admin-page .contact-content-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-page .contact-pos-preset-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-page .contact-preview-orbit-outer,
+  .admin-page .contact-preview-orbit-inner {
+    animation: none !important;
   }
 }

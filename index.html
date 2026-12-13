@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=contact-zoom-out-1" />
-  <link rel="stylesheet" href="public-redesign.css?v=contact-zoom-out-1" />
+  <link rel="stylesheet" href="styles.css?v=contact-circular-1" />
+  <link rel="stylesheet" href="public-redesign.css?v=contact-circular-1" />
 </head>
 <body class="public-portfolio">
   <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
@@ -296,13 +296,17 @@
             </form>
             <p class="contact-hint">Your email address is not displayed on this website. The contact form uses EmailJS.</p>
           </div>
-          <aside class="contact-profile-card" aria-label="Profile and contact links">
-            <div class="contact-profile-image">
-              <span class="contact-profile-placeholder" id="contactProfilePlaceholder" aria-hidden="true">KN</span>
-              <img id="contactProfilePhoto" alt="" hidden />
+          <aside class="contact-profile-card" id="contactProfileCard" aria-label="Profile and contact links">
+            <div class="contact-profile-stage" id="contactProfileStage">
+              <div class="contact-profile-orbit contact-profile-orbit-outer" aria-hidden="true"></div>
+              <div class="contact-profile-orbit contact-profile-orbit-inner" aria-hidden="true"></div>
+              <div class="contact-profile-image">
+                <span class="contact-profile-placeholder" id="contactProfilePlaceholder" aria-hidden="true">KN</span>
+                <img id="contactProfilePhoto" alt="" hidden />
+              </div>
             </div>
             <div class="contact-profile-summary">
-              <strong data-profile-name>Koppala Naveen</strong>
+              <strong id="contactProfileName" data-profile-name>Koppala Naveen</strong>
               <span class="contact-profile-caption" id="contactProfileCaption">SOFTWARE · MOBILE · LEARNING</span>
             </div>
             <div class="contact-social-links" id="contactSocialLinks" hidden></div>
@@ -383,11 +387,11 @@
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
-  <script src="portfolio-defaults.js?v=contact-aspect-fix-1"></script>
+  <script src="portfolio-defaults.js?v=contact-circular-1"></script>
   <script src="portfolio-store.js?v=footer-favicon-social-1"></script>
   <script src="portfolio-research.js?v=research-management-1"></script>
   <script src="portfolio-animations.js?v=editorial-redesign-4"></script>
   <script src="script.js?v=editorial-redesign-4"></script>
-  <script src="portfolio-public.js?v=contact-zoom-out-1"></script>
+  <script src="portfolio-public.js?v=contact-circular-1"></script>
 </body>
 </html>

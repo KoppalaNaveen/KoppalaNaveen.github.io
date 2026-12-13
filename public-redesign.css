@@ -2777,52 +2777,98 @@ body.public-portfolio .contact-profile-card {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 10px;
+}
+
+body.public-portfolio .contact-profile-stage {
+  order: var(--contact-image-order, 1);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(calc(var(--contact-avatar-size-desktop, 200px) + 52px), 100%);
+  aspect-ratio: 1;
+  margin-left: calc((100% - min(calc(var(--contact-avatar-size-desktop, 200px) + 52px), 100%)) * var(--contact-photo-pos-x-desktop-ratio, 0.5));
+  margin-bottom: 6px;
+}
+
+body.public-portfolio .contact-profile-orbit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+body.public-portfolio .contact-profile-orbit-outer {
+  width: 100%;
+  border: 1px dashed rgba(29, 78, 216, 0.30);
+  animation: contact-orbit-cw 36s linear infinite;
+}
+
+body.public-portfolio .contact-profile-orbit-inner {
+  width: calc(100% - 22px);
+  border: 1.5px solid rgba(17, 24, 39, 0.08);
+  border-top-color: rgba(29, 78, 216, 0.42);
+  border-right-color: rgba(17, 24, 39, 0.22);
+  animation: contact-orbit-ccw 24s linear infinite;
+}
+
+@keyframes contact-orbit-cw {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes contact-orbit-ccw {
+  from { transform: translate(-50%, -50%) rotate(360deg); }
+  to { transform: translate(-50%, -50%) rotate(0deg); }
 }
 
 body.public-portfolio .contact-profile-image {
-  width: min(var(--contact-photo-width-desktop, 360px), 100%);
-  height: var(--contact-photo-height-desktop, 440px);
+  position: relative;
+  z-index: 2;
+  width: min(var(--contact-avatar-size-desktop, 200px), calc(100% - 52px));
+  height: auto;
   min-height: 0;
-  aspect-ratio: auto;
+  aspect-ratio: 1;
   max-width: 100%;
-  margin-left: calc((100% - min(var(--contact-photo-width-desktop, 360px), 100%)) * var(--contact-photo-pos-x-desktop-ratio, 0.5));
-  border-radius: 14px;
-  border: 1px solid var(--line);
+  margin: 0;
+  border-radius: 50%;
+  border: 5px solid #ffffff;
   background-color: var(--surface);
-  background-image:
-    linear-gradient(rgba(17, 24, 39, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(17, 24, 39, 0.03) 1px, transparent 1px);
-  background-size: 24px 24px;
+  background-image: none;
+  box-shadow: 0 18px 40px rgba(17, 24, 39, 0.14);
   overflow: hidden;
   display: grid;
   place-items: center;
-  position: relative;
 }
 
 body.public-portfolio .contact-profile-image.has-contact-image {
-  display: block;
+  display: grid;
+  place-items: center;
   height: auto;
   min-height: 0;
   max-height: none;
-  aspect-ratio: auto;
-  overflow: visible;
-  border-color: transparent;
-  background-color: transparent;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-color: #ffffff;
+  background-color: var(--surface);
   background-image: none;
 }
 
 body.public-portfolio .contact-profile-image img {
   position: relative;
   inset: auto;
-  width: auto;
+  width: 100%;
   max-width: 100%;
-  height: auto;
-  max-height: var(--contact-photo-height-desktop, 440px);
-  margin-inline: auto;
-  object-fit: contain;
-  object-position: center;
+  height: 100%;
+  max-height: 100%;
+  margin: 0;
+  object-fit: cover;
+  object-position: var(--contact-photo-pos-x-desktop, 50%) var(--contact-photo-pos-y-desktop, 50%);
   transform: none;
-  border-radius: 14px;
+  border-radius: 50%;
   display: block;
 }
 
@@ -2832,28 +2878,62 @@ body.public-portfolio .contact-profile-placeholder[hidden] {
 }
 
 body.public-portfolio .contact-profile-placeholder {
-  width: 84px;
-  height: 84px;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
+  display: grid;
+  place-items: center;
   background: var(--ink);
   color: #f8f7f4;
   font-family: var(--display);
-  font-size: 28px;
-  border: 4px solid #ffffff;
-  box-shadow: 0 12px 28px rgba(17, 24, 39, 0.14);
+  font-weight: 800;
+  font-size: clamp(24px, calc(var(--contact-avatar-size-desktop, 200px) * 0.24), 56px);
+  border: 0;
+  box-shadow: none;
+}
+
+body.public-portfolio .contact-profile-summary {
+  display: contents;
 }
 
 body.public-portfolio .contact-profile-summary strong {
+  order: var(--contact-name-order, 2);
+  align-self: var(--contact-name-justify, flex-start);
+  text-align: var(--contact-name-align, left);
+  max-width: 100%;
+  margin: 2px 0 0;
   font-family: var(--display);
   font-size: 22px;
   letter-spacing: -0.02em;
 }
 
 body.public-portfolio .contact-profile-caption {
+  order: var(--contact-designation-order, 3);
+  align-self: var(--contact-designation-justify, flex-start);
+  text-align: var(--contact-designation-align, left);
+  max-width: 100%;
+  margin: 0;
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.12em;
   color: var(--muted);
+}
+
+body.public-portfolio .contact-social-links {
+  order: var(--contact-social-order, 4);
+  justify-content: var(--contact-social-justify, flex-start);
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+body.public-portfolio .contact-profile-card .social-links-note,
+body.public-portfolio .contact-profile-card .public-contact-link {
+  order: var(--contact-social-order, 4);
+  align-self: var(--contact-social-align-self, flex-start);
+  text-align: var(--contact-social-align, left);
 }
 
 /* ==========================================================================
@@ -2997,6 +3077,63 @@ body.public-portfolio .social-link-icon svg {
   width: 16px;
   height: 16px;
   display: block;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="github"] .social-link-icon,
+body.public-portfolio .social-links .social-profile-link[data-platform="github"] .social-link-icon {
+  color: #24292F;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="linkedin"] .social-link-icon,
+body.public-portfolio .social-links .social-profile-link[data-platform="linkedin"] .social-link-icon {
+  color: #0A66C2;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="youtube"] .social-link-icon,
+body.public-portfolio .social-links .social-profile-link[data-platform="youtube"] .social-link-icon {
+  color: #FF0000;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="instagram"] .social-link-icon,
+body.public-portfolio .social-links .social-profile-link[data-platform="instagram"] .social-link-icon {
+  color: #E4405F;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="google-scholar"] .social-link-icon,
+body.public-portfolio .social-links .social-profile-link[data-platform="google-scholar"] .social-link-icon {
+  color: #4285F4;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="orcid"] .social-link-icon,
+body.public-portfolio .social-links .social-profile-link[data-platform="orcid"] .social-link-icon {
+  color: #A6CE39;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="stackoverflow"] .social-link-icon,
+body.public-portfolio .social-links .social-profile-link[data-platform="stackoverflow"] .social-link-icon {
+  color: #F48024;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link {
+  transition: transform 0.18s ease, border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="github"]:hover,
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="github"]:focus-visible {
+  border-color: rgba(36, 41, 47, 0.42);
+  background: rgba(36, 41, 47, 0.06);
+  color: #24292F;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(36, 41, 47, 0.10);
+}
+
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="linkedin"]:hover,
+body.public-portfolio .contact-social-links .social-profile-link[data-platform="linkedin"]:focus-visible {
+  border-color: rgba(10, 102, 194, 0.48);
+  background: rgba(10, 102, 194, 0.08);
+  color: #0A66C2;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(10, 102, 194, 0.14);
 }
 
 body.public-portfolio .footer-social-links .button {
@@ -3423,28 +3560,38 @@ body.public-portfolio .back-to-top:hover {
     grid-template-columns: 1fr;
   }
 
+  body.public-portfolio .contact-profile-stage {
+    width: min(calc(var(--contact-avatar-size-mobile, 168px) + 44px), 100%);
+    margin-left: calc((100% - min(calc(var(--contact-avatar-size-mobile, 168px) + 44px), 100%)) * var(--contact-photo-pos-x-mobile-ratio, 0.5));
+  }
+
   body.public-portfolio .contact-profile-image {
-    width: min(var(--contact-photo-width-mobile, 300px), 100%);
-    height: var(--contact-photo-height-mobile, 380px);
-    margin-left: calc((100% - min(var(--contact-photo-width-mobile, 300px), 100%)) * var(--contact-photo-pos-x-mobile-ratio, 0.5));
+    width: min(var(--contact-avatar-size-mobile, 168px), calc(100% - 44px));
+    height: auto;
+    margin: 0;
     min-height: 0;
-    aspect-ratio: auto;
+    aspect-ratio: 1;
   }
 
   body.public-portfolio .contact-profile-image.has-contact-image {
-    display: block;
+    display: grid;
+    place-items: center;
     height: auto;
     max-height: none;
-    overflow: visible;
+    overflow: hidden;
   }
 
   body.public-portfolio .contact-profile-image img {
-    width: auto;
+    width: 100%;
     max-width: 100%;
-    height: auto;
-    max-height: var(--contact-photo-height-mobile, 380px);
-    object-position: center;
+    height: 100%;
+    max-height: 100%;
+    object-position: var(--contact-photo-pos-x-mobile, 50%) var(--contact-photo-pos-y-mobile, 50%);
     transform: none;
+  }
+
+  body.public-portfolio .contact-profile-placeholder {
+    font-size: clamp(20px, calc(var(--contact-avatar-size-mobile, 168px) * 0.24), 48px);
   }
 
   body.public-portfolio .case-study-feature-grid {
@@ -3496,6 +3643,8 @@ body.public-portfolio .back-to-top:hover {
 
   body.public-portfolio .status-dot,
   body.public-portfolio .hero-orbital-outer,
+  body.public-portfolio .contact-profile-orbit-outer,
+  body.public-portfolio .contact-profile-orbit-inner,
   body.public-portfolio .project-card.is-filter-enter {
     animation: none !important;
   }
