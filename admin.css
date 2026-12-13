@@ -2277,8 +2277,11 @@ body.admin-page {
 }
 
 .admin-page .contact-photo-preview-frame.has-contact-image {
+  display: block;
   height: auto;
   min-height: 0;
+  max-height: none;
+  overflow: visible;
   border-style: dashed;
   border-color: rgba(37, 99, 235, 0.34);
   background-color: transparent;
@@ -2287,11 +2290,14 @@ body.admin-page {
 }
 
 .admin-page .contact-photo-preview-frame img {
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   height: auto;
   max-height: var(--preview-contact-height, 440px);
+  margin-inline: auto;
   object-fit: contain;
-  object-position: var(--preview-contact-pos-x, 50%) var(--preview-contact-pos-y, 50%);
+  object-position: center;
+  transform: none;
   border-radius: 12px;
   display: block;
 }

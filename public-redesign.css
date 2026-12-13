@@ -2781,7 +2781,7 @@ body.public-portfolio .contact-profile-card {
 
 body.public-portfolio .contact-profile-image {
   width: min(var(--contact-photo-width-desktop, 360px), 100%);
-  height: var(--contact-photo-height-desktop, 240px);
+  height: var(--contact-photo-height-desktop, 440px);
   min-height: 0;
   aspect-ratio: auto;
   max-width: 100%;
@@ -2800,9 +2800,12 @@ body.public-portfolio .contact-profile-image {
 }
 
 body.public-portfolio .contact-profile-image.has-contact-image {
+  display: block;
   height: auto;
   min-height: 0;
+  max-height: none;
   aspect-ratio: auto;
+  overflow: visible;
   border-color: transparent;
   background-color: transparent;
   background-image: none;
@@ -2811,11 +2814,14 @@ body.public-portfolio .contact-profile-image.has-contact-image {
 body.public-portfolio .contact-profile-image img {
   position: relative;
   inset: auto;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   height: auto;
   max-height: var(--contact-photo-height-desktop, 440px);
+  margin-inline: auto;
   object-fit: contain;
-  object-position: var(--contact-photo-pos-x-desktop, 50%) var(--contact-photo-pos-y-desktop, 50%);
+  object-position: center;
+  transform: none;
   border-radius: 14px;
   display: block;
 }
@@ -3426,12 +3432,19 @@ body.public-portfolio .back-to-top:hover {
   }
 
   body.public-portfolio .contact-profile-image.has-contact-image {
+    display: block;
     height: auto;
+    max-height: none;
+    overflow: visible;
   }
 
   body.public-portfolio .contact-profile-image img {
+    width: auto;
+    max-width: 100%;
+    height: auto;
     max-height: var(--contact-photo-height-mobile, 380px);
-    object-position: var(--contact-photo-pos-x-mobile, 50%) var(--contact-photo-pos-y-mobile, 50%);
+    object-position: center;
+    transform: none;
   }
 
   body.public-portfolio .case-study-feature-grid {
