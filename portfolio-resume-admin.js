@@ -116,10 +116,17 @@
     document.getElementById('currentResumeUploaded').textContent = formatDate(metadata.uploadedAt);
     document.getElementById('currentResumeUpdated').textContent = formatDate(metadata.updatedAt);
 
-    const verified = asset && asset.blob instanceof Blob &&
-      asset.type === 'application/pdf' && asset.blob.type === 'application/pdf' &&
-      asset.blob.size === metadata.size &&
-      hasPdfHeader(new Uint8Array(await asset.blob.slice(0, 1024).arrayBuffer()));
+    const hasRemoteUrl = Boolean(asset && typeof asset.url === 'string' && /^https?:\/\//i.test(asset.url));
+    const verified = Boolean(
+      asset &&
+      asset.type === 'application/pdf' &&
+      (hasRemoteUrl || (
+        asset.blob instanceof Blob &&
+        asset.blob.type === 'application/pdf' &&
+        asset.blob.size === metadata.size &&
+        hasPdfHeader(new Uint8Array(await asset.blob.slice(0, 1024).arrayBuffer()))
+      ))
+    );
     const resumeStatus = document.getElementById('currentResumeStatus');
     if (!verified) {
       resumeStatus.textContent = 'Unavailable or corrupted';
@@ -132,7 +139,7 @@
 
     resumeStatus.textContent = 'Saved and verified';
     resumeStatus.classList.remove('is-error');
-    currentPreviewUrl = URL.createObjectURL(asset.blob);
+    currentPreviewUrl = PortfolioStore.resolveAssetUrl(asset);
     currentPreview.src = currentPreviewUrl;
     currentPreview.hidden = false;
     downloadLink.href = currentPreviewUrl;
@@ -225,11 +232,12 @@
       });
 
       const savedAsset = await PortfolioStore.getAsset(stagedAssetId);
-      if (!savedAsset || !savedAsset.blob ||
-          savedAsset.blob.size !== pendingBytes.length ||
-          savedAsset.type !== 'application/pdf' ||
-          !sameBytes(new Uint8Array(await savedAsset.blob.arrayBuffer()), pendingBytes)) {
-        throw new Error('The saved PDF failed its IndexedDB integrity check. The current Resume was kept.');
+      const savedHasUrl = Boolean(savedAsset && typeof savedAsset.url === 'string' && /^https?:\/\//i.test(savedAsset.url));
+      if (!savedAsset || savedAsset.type !== 'application/pdf' ||
+          (!savedHasUrl && (!savedAsset.blob ||
+            savedAsset.blob.size !== pendingBytes.length ||
+            !sameBytes(new Uint8Array(await savedAsset.blob.arrayBuffer()), pendingBytes)))) {
+        throw new Error('The saved PDF failed its integrity check. The current Resume was kept.');
       }
       const metadata = {
         assetId: stagedAssetId,

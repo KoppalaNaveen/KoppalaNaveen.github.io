@@ -804,7 +804,174 @@
     await transactionDone(transaction);
   }
 
-  global.PortfolioStore = Object.freeze({
+  function isCentralizedMode() {
+    return Boolean(global.PortfolioConfig && global.PortfolioConfig.isCentralizedEnabled());
+  }
+
+  function resolveAssetUrl(asset) {
+    if (!asset) return '';
+    if (typeof asset.url === 'string' && asset.url.trim()) return asset.url.trim();
+    if (asset.blob instanceof Blob) return URL.createObjectURL(asset.blob);
+    return '';
+  }
+
+  function revokeAssetUrl(url) {
+    if (typeof url === 'string' && url.startsWith('blob:')) {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  let remoteBundleCache = null;
+  let remoteBundleMode = null; // 'public' | 'admin'
+  let remoteBundlePromise = null;
+
+  function invalidateRemoteCache() {
+    remoteBundleCache = null;
+    remoteBundleMode = null;
+    remoteBundlePromise = null;
+  }
+
+  async function apiFetch(path, options = {}, { requireAuth = false } = {}) {
+    const baseUrl = global.PortfolioConfig.getApiBaseUrl();
+    if (!baseUrl) throw new Error('Backend API_BASE_URL is not configured.');
+
+    const buildHeaders = (token) => {
+      const headers = new Headers(options.headers || {});
+      if (token) headers.set('Authorization', `Bearer ${token}`);
+      if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+      return headers;
+    };
+
+    const currentToken = global.PortfolioAuthSession ? global.PortfolioAuthSession.getAccessToken() : '';
+    let response = await fetch(`${baseUrl}${path}`, {
+      ...options,
+      headers: buildHeaders(currentToken)
+    });
+
+    if (response.status === 401 && requireAuth && global.PortfolioAuthSession) {
+      const refreshed = await global.PortfolioAuthSession.refresh();
+      if (refreshed && refreshed.accessToken) {
+        response = await fetch(`${baseUrl}${path}`, {
+          ...options,
+          headers: buildHeaders(refreshed.accessToken)
+        });
+      }
+    }
+
+    if (!response.ok) {
+      let detail = `Request failed (${response.status}).`;
+      try {
+        const errBody = await response.json();
+        if (errBody && typeof errBody.detail === 'string') detail = errBody.detail;
+      } catch {
+        // Keep status message
+      }
+      const err = new Error(detail);
+      err.status = response.status;
+      throw err;
+    }
+
+    if (response.status === 204) return null;
+    return response.json();
+  }
+
+  async function fetchRemoteBundle(force = false) {
+    const hasToken = Boolean(global.PortfolioAuthSession && global.PortfolioAuthSession.getAccessToken());
+    const desiredMode = hasToken ? 'admin' : 'public';
+    if (!force && remoteBundleCache && remoteBundleMode === desiredMode) {
+      return remoteBundleCache;
+    }
+    if (!force && remoteBundlePromise && remoteBundleMode === desiredMode) {
+      return remoteBundlePromise;
+    }
+    remoteBundleMode = desiredMode;
+    remoteBundlePromise = apiFetch(
+      desiredMode === 'admin' ? '/api/admin/portfolio' : '/api/portfolio',
+      { method: 'GET' },
+      { requireAuth: desiredMode === 'admin' }
+    ).then((bundle) => {
+      remoteBundleCache = bundle;
+      return bundle;
+    }).finally(() => {
+      remoteBundlePromise = null;
+    });
+    return remoteBundlePromise;
+  }
+
+  async function uploadRemoteAsset(asset, activateSetting) {
+    if (!asset || !(asset.blob instanceof Blob)) {
+      throw new Error('Asset binary data is required for upload.');
+    }
+    const form = new FormData();
+    form.append('file', asset.blob, asset.name || 'asset');
+    form.append('role', asset.role || 'project-image');
+    if (asset.id) form.append('asset_id', asset.id);
+    if (asset.ownerId) form.append('owner_id', asset.ownerId);
+    if (activateSetting) form.append('activate_setting', activateSetting);
+
+    const uploaded = await apiFetch('/api/admin/assets', { method: 'POST', body: form }, { requireAuth: true });
+    if (remoteBundleCache) {
+      remoteBundleCache.assets = remoteBundleCache.assets || {};
+      remoteBundleCache.assets[uploaded.id] = uploaded;
+    }
+    return uploaded;
+  }
+
+  async function deleteRemoteAsset(assetId) {
+    if (!assetId) return;
+    await apiFetch(`/api/admin/assets/${encodeURIComponent(assetId)}`, { method: 'DELETE' }, { requireAuth: true });
+    if (remoteBundleCache && remoteBundleCache.assets) {
+      delete remoteBundleCache.assets[assetId];
+    }
+  }
+
+  function upsertCacheList(list, item) {
+    const arr = Array.isArray(list) ? [...list] : [];
+    const index = arr.findIndex((existing) => existing.id === item.id);
+    if (index >= 0) arr[index] = item;
+    else arr.push(item);
+    return arr;
+  }
+
+  async function exportLocalIndexedDbSnapshot() {
+    if (global.indexedDB && typeof global.indexedDB.databases === 'function') {
+      try {
+        const dbs = await global.indexedDB.databases();
+        if (!dbs.some((entry) => entry && entry.name === DATABASE_NAME)) {
+          return null;
+        }
+      } catch {
+        // Fall through to read
+      }
+    }
+    const [projects, learningEntries, assets, settings, sections, sectionEntries, profilePhoto, contactPhoto, resume] =
+      await Promise.all([
+        readAll(PROJECTS_STORE),
+        readAll(LEARNING_STORE),
+        readAll(ASSETS_STORE),
+        readOne(SETTINGS_STORE, 'portfolio'),
+        readAll(SECTIONS_STORE),
+        readAll(SECTION_ENTRIES_STORE),
+        getProfilePhoto(),
+        getContactPhoto(),
+        getResumeMetadata()
+      ]);
+    return {
+      projects,
+      learningEntries,
+      assets,
+      settings,
+      sections,
+      sectionEntries,
+      profilePhotoId: profilePhoto ? profilePhoto.id : null,
+      contactPhotoId: contactPhoto ? contactPhoto.id : null,
+      resume
+    };
+  }
+
+  const localStore = {
     initialize,
     listProjects: () => readAll(PROJECTS_STORE),
     getProject: (id) => readOne(PROJECTS_STORE, id),
@@ -842,5 +1009,405 @@
     saveAdminCredential,
     mergeData,
     replaceAllData
+  };
+
+  const remoteStore = {
+    async initialize() {
+      await fetchRemoteBundle(true);
+    },
+    async listProjects() {
+      const bundle = await fetchRemoteBundle();
+      return bundle.projects || [];
+    },
+    async getProject(id) {
+      const projects = await remoteStore.listProjects();
+      return projects.find((item) => item.id === id) || null;
+    },
+    async saveProject(project, assetsToPut, assetIdsToDelete) {
+      await Promise.all((assetsToPut || []).map((asset) => uploadRemoteAsset(asset)));
+      const saved = await apiFetch(`/api/admin/projects/${encodeURIComponent(project.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(project)
+      }, { requireAuth: true });
+      await Promise.all((assetIdsToDelete || []).map((id) => deleteRemoteAsset(id).catch(() => null)));
+      if (remoteBundleCache) {
+        remoteBundleCache.projects = upsertCacheList(remoteBundleCache.projects, saved);
+      }
+      return saved;
+    },
+    async deleteProject(projectId) {
+      await apiFetch(`/api/admin/projects/${encodeURIComponent(projectId)}`, {
+        method: 'DELETE'
+      }, { requireAuth: true });
+      if (remoteBundleCache) {
+        remoteBundleCache.projects = (remoteBundleCache.projects || []).filter((p) => p.id !== projectId);
+        if (remoteBundleCache.assets) {
+          Object.keys(remoteBundleCache.assets).forEach((aid) => {
+            if (remoteBundleCache.assets[aid] && remoteBundleCache.assets[aid].ownerId === projectId) {
+              delete remoteBundleCache.assets[aid];
+            }
+          });
+        }
+      }
+    },
+    async listLearning() {
+      const bundle = await fetchRemoteBundle();
+      return bundle.learningEntries || [];
+    },
+    async saveLearning(entry) {
+      const saved = await apiFetch(`/api/admin/learning/${encodeURIComponent(entry.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(entry)
+      }, { requireAuth: true });
+      if (remoteBundleCache) {
+        remoteBundleCache.learningEntries = upsertCacheList(remoteBundleCache.learningEntries, saved);
+      }
+      return saved;
+    },
+    async deleteLearning(entryId) {
+      await apiFetch(`/api/admin/learning/${encodeURIComponent(entryId)}`, {
+        method: 'DELETE'
+      }, { requireAuth: true });
+      if (remoteBundleCache) {
+        remoteBundleCache.learningEntries = (remoteBundleCache.learningEntries || []).filter((e) => e.id !== entryId);
+      }
+    },
+    async getAsset(id) {
+      if (!id) return null;
+      const bundle = await fetchRemoteBundle();
+      if (bundle.assets && bundle.assets[id]) return bundle.assets[id];
+      try {
+        return await apiFetch(`/api/assets/${encodeURIComponent(id)}`, { method: 'GET' });
+      } catch {
+        return null;
+      }
+    },
+    async saveProjectAsset(asset) {
+      return uploadRemoteAsset(asset);
+    },
+    async listSections() {
+      const bundle = await fetchRemoteBundle();
+      return bundle.sections || [];
+    },
+    async saveSection(section, assetsToPut, assetIdsToDelete) {
+      await Promise.all((assetsToPut || []).map((asset) => uploadRemoteAsset(asset)));
+      const saved = await apiFetch(`/api/admin/sections/${encodeURIComponent(section.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(section)
+      }, { requireAuth: true });
+      await Promise.all((assetIdsToDelete || []).map((id) => deleteRemoteAsset(id).catch(() => null)));
+      if (remoteBundleCache) {
+        remoteBundleCache.sections = upsertCacheList(remoteBundleCache.sections, saved);
+      }
+      return saved;
+    },
+    async deleteSection(sectionId) {
+      await apiFetch(`/api/admin/sections/${encodeURIComponent(sectionId)}`, {
+        method: 'DELETE'
+      }, { requireAuth: true });
+      if (remoteBundleCache) {
+        remoteBundleCache.sections = (remoteBundleCache.sections || []).filter((s) => s.id !== sectionId);
+        remoteBundleCache.sectionEntries = (remoteBundleCache.sectionEntries || []).filter((e) => e.sectionId !== sectionId);
+      }
+    },
+    async listSectionEntries() {
+      const bundle = await fetchRemoteBundle();
+      return bundle.sectionEntries || [];
+    },
+    async saveSectionEntry(entry, assetsToPut, assetIdsToDelete) {
+      await Promise.all((assetsToPut || []).map((asset) => uploadRemoteAsset(asset)));
+      const saved = await apiFetch(`/api/admin/section-entries/${encodeURIComponent(entry.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(entry)
+      }, { requireAuth: true });
+      await Promise.all((assetIdsToDelete || []).map((id) => deleteRemoteAsset(id).catch(() => null)));
+      if (remoteBundleCache) {
+        remoteBundleCache.sectionEntries = upsertCacheList(remoteBundleCache.sectionEntries, saved);
+      }
+      return saved;
+    },
+    async deleteSectionEntry(entryId) {
+      await apiFetch(`/api/admin/section-entries/${encodeURIComponent(entryId)}`, {
+        method: 'DELETE'
+      }, { requireAuth: true });
+      if (remoteBundleCache) {
+        remoteBundleCache.sectionEntries = (remoteBundleCache.sectionEntries || []).filter((e) => e.id !== entryId);
+      }
+    },
+    async listAssets() {
+      const bundle = await fetchRemoteBundle();
+      return Object.values(bundle.assets || {});
+    },
+    async countAssets() {
+      const bundle = await fetchRemoteBundle();
+      return Object.keys(bundle.assets || {}).length;
+    },
+    async getResumeMetadata() {
+      const bundle = await fetchRemoteBundle();
+      return bundle.resume || null;
+    },
+    async getResume() {
+      const bundle = await fetchRemoteBundle();
+      const metadata = bundle.resume || null;
+      const asset = metadata && metadata.assetId && bundle.assets ? bundle.assets[metadata.assetId] || null : null;
+      return { metadata, asset };
+    },
+    async saveResumeAsset(asset) {
+      if (!asset || asset.ownerId !== 'resume' || asset.role !== 'resume' ||
+          asset.type !== 'application/pdf' || !(asset.blob instanceof Blob)) {
+        throw new Error('The Resume asset is invalid.');
+      }
+      return uploadRemoteAsset(asset);
+    },
+    async activateResume(metadata) {
+      const previous = await remoteStore.getResumeMetadata();
+      const saved = await apiFetch('/api/admin/resume', {
+        method: 'PUT',
+        body: JSON.stringify(metadata)
+      }, { requireAuth: true });
+      if (previous && previous.assetId && previous.assetId !== metadata.assetId) {
+        await deleteRemoteAsset(previous.assetId).catch(() => null);
+      }
+      if (remoteBundleCache) {
+        remoteBundleCache.resume = saved;
+      }
+      return previous;
+    },
+    async deleteResumeAsset(assetId) {
+      await deleteRemoteAsset(assetId);
+    },
+    async deleteResume() {
+      const previous = await remoteStore.getResumeMetadata();
+      await apiFetch('/api/admin/resume', { method: 'DELETE' }, { requireAuth: true });
+      if (remoteBundleCache) {
+        remoteBundleCache.resume = null;
+        if (previous && previous.assetId && remoteBundleCache.assets) {
+          delete remoteBundleCache.assets[previous.assetId];
+        }
+      }
+    },
+    async getProfilePhoto() {
+      const bundle = await fetchRemoteBundle();
+      const id = bundle.profilePhotoId || (bundle.settings && bundle.settings.profilePhotoAssetId);
+      return id && bundle.assets ? bundle.assets[id] || null : null;
+    },
+    async saveProfilePhoto(asset) {
+      const previous = await remoteStore.getProfilePhoto();
+      const uploaded = await uploadRemoteAsset(asset, 'profilePhotoAssetId');
+      if (remoteBundleCache) {
+        remoteBundleCache.profilePhotoId = uploaded.id;
+        remoteBundleCache.settings = {
+          ...(remoteBundleCache.settings || { id: 'portfolio', ...(global.PortfolioDefaultSettings || {}) }),
+          profilePhotoAssetId: uploaded.id
+        };
+        if (previous && previous.id && previous.id !== uploaded.id && remoteBundleCache.assets) {
+          delete remoteBundleCache.assets[previous.id];
+        }
+      }
+      announceProfilePhotoUpdated();
+      announceSettingsUpdated();
+      return uploaded;
+    },
+    async deleteProfilePhoto() {
+      const previous = await remoteStore.getProfilePhoto();
+      if (previous && previous.id) {
+        await deleteRemoteAsset(previous.id);
+      }
+      if (remoteBundleCache) {
+        remoteBundleCache.profilePhotoId = null;
+        if (remoteBundleCache.settings) {
+          delete remoteBundleCache.settings.profilePhotoAssetId;
+        }
+      }
+      announceProfilePhotoUpdated();
+      announceSettingsUpdated();
+    },
+    async getContactPhoto() {
+      const bundle = await fetchRemoteBundle();
+      const id = bundle.contactPhotoId || (bundle.settings && bundle.settings.contactPhotoAssetId);
+      return id && bundle.assets ? bundle.assets[id] || null : null;
+    },
+    async saveContactPhoto(asset) {
+      const previous = await remoteStore.getContactPhoto();
+      const uploaded = await uploadRemoteAsset(asset, 'contactPhotoAssetId');
+      if (remoteBundleCache) {
+        remoteBundleCache.contactPhotoId = uploaded.id;
+        remoteBundleCache.settings = {
+          ...(remoteBundleCache.settings || { id: 'portfolio', ...(global.PortfolioDefaultSettings || {}) }),
+          contactPhotoAssetId: uploaded.id
+        };
+        if (previous && previous.id && previous.id !== uploaded.id && remoteBundleCache.assets) {
+          delete remoteBundleCache.assets[previous.id];
+        }
+      }
+      announceContactPhotoUpdated();
+      announceSettingsUpdated();
+      return uploaded;
+    },
+    async deleteContactPhoto() {
+      const previous = await remoteStore.getContactPhoto();
+      if (previous && previous.id) {
+        await deleteRemoteAsset(previous.id);
+      }
+      if (remoteBundleCache) {
+        remoteBundleCache.contactPhotoId = null;
+        if (remoteBundleCache.settings) {
+          delete remoteBundleCache.settings.contactPhotoAssetId;
+        }
+      }
+      announceContactPhotoUpdated();
+      announceSettingsUpdated();
+    },
+    async getStoredPortfolioSettings() {
+      const bundle = await fetchRemoteBundle();
+      return bundle.settings || null;
+    },
+    async getPortfolioSettings() {
+      const bundle = await fetchRemoteBundle();
+      return bundle.settings || {
+        id: 'portfolio',
+        ...(global.PortfolioDefaultSettings || {})
+      };
+    },
+    async savePortfolioSettings(settings) {
+      const saved = await apiFetch('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify(settings)
+      }, { requireAuth: true });
+      if (remoteBundleCache) {
+        remoteBundleCache.settings = saved;
+        if (saved.profilePhotoAssetId) remoteBundleCache.profilePhotoId = saved.profilePhotoAssetId;
+        if (saved.contactPhotoAssetId) remoteBundleCache.contactPhotoId = saved.contactPhotoAssetId;
+      }
+      announceSettingsUpdated();
+      return saved;
+    },
+    async getAdminCredential() {
+      return null;
+    },
+    async saveAdminCredential() {
+      throw new Error('Local passphrases are disabled in centralized backend mode.');
+    },
+    async mergeData(projects, learningEntries) {
+      let addedProjects = 0;
+      let addedLearning = 0;
+      const existingProjects = new Set((await remoteStore.listProjects()).map((p) => p.id));
+      const existingLearning = new Set((await remoteStore.listLearning()).map((l) => l.id));
+      for (const proj of projects || []) {
+        if (existingProjects.has(proj.id)) continue;
+        await apiFetch(`/api/admin/projects/${encodeURIComponent(proj.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify(proj)
+        }, { requireAuth: true });
+        addedProjects += 1;
+      }
+      for (const entry of learningEntries || []) {
+        if (existingLearning.has(entry.id)) continue;
+        await apiFetch(`/api/admin/learning/${encodeURIComponent(entry.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify(entry)
+        }, { requireAuth: true });
+        addedLearning += 1;
+      }
+      invalidateRemoteCache();
+      return { addedProjects, addedLearning };
+    },
+    async replaceAllData(projects, learningEntries, assets, profilePhotoId, settings, sections, sectionEntries, resume) {
+      // Uses safe centralized migration endpoint with overwrite when restoring a complete backup.
+      const backupPayload = {
+        format: 'koppala-portfolio',
+        version: 5,
+        exportedAt: new Date().toISOString(),
+        profilePhotoId: profilePhotoId || null,
+        projects: projects || [],
+        learningEntries: learningEntries || [],
+        sections: sections || [],
+        sectionEntries: sectionEntries || [],
+        resume: resume || null,
+        research: global.PortfolioResearch ? global.PortfolioResearch.createManifest(sections || [], sectionEntries || []) : { sectionIds: [], entryIds: [] },
+        settings: settings || {},
+        assets: await Promise.all((assets || []).map(async (asset) => {
+          const bytes = new Uint8Array(await asset.blob.arrayBuffer());
+          let binary = '';
+          const chunk = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+          }
+          return {
+            id: asset.id,
+            ownerId: asset.ownerId || null,
+            name: asset.name || 'asset',
+            type: asset.type,
+            role: asset.role || 'project-image',
+            data: btoa(binary)
+          };
+        }))
+      };
+      const report = await apiFetch('/api/admin/migrate', {
+        method: 'POST',
+        body: JSON.stringify({ backup: backupPayload, dryRun: false, conflictStrategy: 'overwrite' })
+      }, { requireAuth: true });
+      invalidateRemoteCache();
+      return report;
+    }
+  };
+
+  function delegate(methodName) {
+    return (...args) => {
+      const target = isCentralizedMode() ? remoteStore : localStore;
+      return target[methodName](...args);
+    };
+  }
+
+  async function migrateBackupToBackend(backup, { dryRun = true, conflictStrategy = 'skip' } = {}) {
+    return apiFetch('/api/admin/migrate', {
+      method: 'POST',
+      body: JSON.stringify({ backup, dryRun, conflictStrategy })
+    }, { requireAuth: true });
+  }
+
+  global.PortfolioStore = Object.freeze({
+    initialize: delegate('initialize'),
+    listProjects: delegate('listProjects'),
+    getProject: delegate('getProject'),
+    saveProject: delegate('saveProject'),
+    deleteProject: delegate('deleteProject'),
+    listLearning: delegate('listLearning'),
+    saveLearning: delegate('saveLearning'),
+    deleteLearning: delegate('deleteLearning'),
+    getAsset: delegate('getAsset'),
+    saveProjectAsset: delegate('saveProjectAsset'),
+    listSections: delegate('listSections'),
+    saveSection: delegate('saveSection'),
+    deleteSection: delegate('deleteSection'),
+    listSectionEntries: delegate('listSectionEntries'),
+    saveSectionEntry: delegate('saveSectionEntry'),
+    deleteSectionEntry: delegate('deleteSectionEntry'),
+    listAssets: delegate('listAssets'),
+    countAssets: delegate('countAssets'),
+    getResumeMetadata: delegate('getResumeMetadata'),
+    getResume: delegate('getResume'),
+    saveResumeAsset: delegate('saveResumeAsset'),
+    activateResume: delegate('activateResume'),
+    deleteResumeAsset: delegate('deleteResumeAsset'),
+    deleteResume: delegate('deleteResume'),
+    getProfilePhoto: delegate('getProfilePhoto'),
+    saveProfilePhoto: delegate('saveProfilePhoto'),
+    deleteProfilePhoto: delegate('deleteProfilePhoto'),
+    getContactPhoto: delegate('getContactPhoto'),
+    saveContactPhoto: delegate('saveContactPhoto'),
+    deleteContactPhoto: delegate('deleteContactPhoto'),
+    getStoredPortfolioSettings: delegate('getStoredPortfolioSettings'),
+    getPortfolioSettings: delegate('getPortfolioSettings'),
+    savePortfolioSettings: delegate('savePortfolioSettings'),
+    getAdminCredential: delegate('getAdminCredential'),
+    saveAdminCredential: delegate('saveAdminCredential'),
+    mergeData: delegate('mergeData'),
+    replaceAllData: delegate('replaceAllData'),
+    resolveAssetUrl,
+    revokeAssetUrl,
+    invalidateRemoteCache,
+    exportLocalIndexedDbSnapshot,
+    migrateBackupToBackend
   });
 })(window);

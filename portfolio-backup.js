@@ -540,14 +540,26 @@
       global.PortfolioStore.listSectionEntries()
     ]);
     const profilePhoto = await global.PortfolioStore.getProfilePhoto();
-    const assetRecords = await Promise.all(assets.map(async (asset) => ({
-      id: asset.id,
-      ownerId: asset.ownerId || null,
-      name: asset.name || 'managed-file',
-      type: asset.type || 'application/octet-stream',
-      role: asset.role || 'project-image',
-      data: bytesToBase64(new Uint8Array(await asset.blob.arrayBuffer()))
-    })));
+    const assetRecords = await Promise.all(assets.map(async (asset) => {
+      let bytes;
+      if (asset.blob instanceof Blob) {
+        bytes = new Uint8Array(await asset.blob.arrayBuffer());
+      } else if (typeof asset.url === 'string' && /^https?:\/\//i.test(asset.url)) {
+        const res = await fetch(asset.url);
+        if (!res.ok) throw new Error(`Could not download asset "${asset.name || asset.id}" for backup.`);
+        bytes = new Uint8Array(await res.arrayBuffer());
+      } else {
+        throw new Error(`Asset "${asset.name || asset.id}" has no binary source for backup.`);
+      }
+      return {
+        id: asset.id,
+        ownerId: asset.ownerId || null,
+        name: asset.name || 'managed-file',
+        type: asset.type || 'application/octet-stream',
+        role: asset.role || 'project-image',
+        data: bytesToBase64(bytes)
+      };
+    }));
     const payload = {
       format: 'koppala-portfolio',
       version: 5,

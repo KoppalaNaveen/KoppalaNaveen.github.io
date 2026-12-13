@@ -28,6 +28,8 @@
     'Academic profiles': { tone: 'indigo', tab: 'tab-research', icon: 'link' },
     'Configured social links': { tone: 'teal', tab: 'tab-profile', icon: 'globe' },
     'Public contact URLs': { tone: 'slate', tab: 'tab-profile', icon: 'mail' },
+    'Experience records': { tone: 'muted', tab: 'tab-sections', icon: 'briefcase' },
+    'Education records': { tone: 'muted', tab: 'tab-sections', icon: 'award' },
     'Experience records in IndexedDB': { tone: 'muted', tab: 'tab-sections', icon: 'briefcase' },
     'Education records in IndexedDB': { tone: 'muted', tab: 'tab-sections', icon: 'award' },
     'Resume PDFs available': { tone: 'emerald', tab: 'tab-resume', icon: 'doc' },

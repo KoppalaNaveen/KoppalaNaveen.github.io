@@ -60,6 +60,30 @@
     });
   }
 
+  function isCentralizedMode() {
+    return Boolean(window.PortfolioConfig && window.PortfolioConfig.isCentralizedEnabled());
+  }
+
+  function savedWhereLabel() {
+    return isCentralizedMode() ? 'Saved to centralized portfolio.' : 'Saved in this browser.';
+  }
+
+  async function withBusyButton(button, busyLabel, operation) {
+    if (!button) return operation();
+    if (button.disabled) return undefined;
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    if (busyLabel) button.textContent = busyLabel;
+    try {
+      return await operation();
+    } finally {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.textContent = originalText;
+    }
+  }
+
   function showToast(message, isError) {
     managementToast.textContent = message;
     managementToast.classList.toggle('is-error', Boolean(isError));
@@ -224,34 +248,56 @@
   async function renderAdminOverview() {
     const container = document.getElementById('overviewMetrics');
     const status = document.getElementById('overviewStatus');
+    const centralized = isCentralizedMode();
     container.replaceChildren();
-    status.textContent = 'Reading current IndexedDB records…';
+    status.textContent = centralized
+      ? 'Reading centralized portfolio records and active defaults…'
+      : 'Reading current IndexedDB records…';
 
-    const [projects, learning, sections, entries, assetCount, savedSettings, resume] = await Promise.all([
+    const [projects, learning, sections, entries, assetCount, savedSettings, resume, localSnapshot] = await Promise.all([
       PortfolioStore.listProjects(),
       PortfolioStore.listLearning(),
       PortfolioStore.listSections(),
       PortfolioStore.listSectionEntries(),
       PortfolioStore.countAssets(),
       PortfolioStore.getStoredPortfolioSettings(),
-      PortfolioStore.getResume()
+      PortfolioStore.getResume(),
+      centralized && PortfolioStore.exportLocalIndexedDbSnapshot
+        ? PortfolioStore.exportLocalIndexedDbSnapshot().catch(() => null)
+        : Promise.resolve(null)
     ]);
+
+    const seedProjects = Array.isArray(window.PortfolioSeedProjects) ? window.PortfolioSeedProjects : [];
+    const usingDefaultProjects = centralized && projects.length === 0 && seedProjects.length > 0;
+    const effectiveProjects = usingDefaultProjects ? seedProjects : projects;
 
     const researchManifest = PortfolioResearch.createManifest(sections, entries);
     const researchEntryIds = new Set(researchManifest.entryIds || []);
     const papers = entries.filter((entry) => researchEntryIds.has(entry.id));
     const countPublished = (records) => records.filter((record) => record.published === true).length;
-    const publishedProjects = countPublished(projects);
+    const publishedProjects = countPublished(effectiveProjects);
     const publishedLearning = countPublished(learning);
     const publishedSections = countPublished(sections);
     const publishedEntries = countPublished(entries);
     const publishedPapers = countPublished(papers);
-    const savedSkillGroups = savedSettings && Array.isArray(savedSettings.skills) ? savedSettings.skills : [];
+
+    const hasSavedSkills = Boolean(savedSettings && Array.isArray(savedSettings.skills));
+    const savedSkillGroups = hasSavedSkills ? savedSettings.skills : [];
     const defaultSkillGroups = Array.isArray(defaultSettings.skills) ? defaultSettings.skills : [];
     const countSkills = (groups) => groups.reduce((count, group) =>
       count + (Array.isArray(group.items) ? group.items.length : 0), 0);
     const savedSkillCount = countSkills(savedSkillGroups);
     const defaultSkillCount = countSkills(defaultSkillGroups);
+
+    const hasSavedExperience = Boolean(savedSettings && Array.isArray(savedSettings.experience));
+    const experienceRecords = hasSavedExperience
+      ? savedSettings.experience
+      : (Array.isArray(defaultSettings.experience) ? defaultSettings.experience : []);
+    const hasSavedEducation = Boolean(savedSettings && Array.isArray(savedSettings.education));
+    const educationRecords = hasSavedEducation
+      ? savedSettings.education
+      : (Array.isArray(defaultSettings.education) ? defaultSettings.education : []);
+
     const academicProfiles = savedSettings && Array.isArray(savedSettings.academicProfiles)
       ? savedSettings.academicProfiles
       : [];
@@ -264,19 +310,30 @@
     const publicContactUrl = savedSettings && savedSettings.contactDetails
       ? String(savedSettings.contactDetails.publicUrl || '').trim()
       : '';
+
     const resumeMetadata = resume && resume.metadata;
     const resumeAsset = resume && resume.asset;
-    let resumeAvailable = Boolean(resumeMetadata && resumeAsset &&
-      resumeAsset.blob instanceof Blob &&
+    const resumeHasRemoteUrl = Boolean(resumeAsset && typeof resumeAsset.url === 'string' && /^https?:\/\//i.test(resumeAsset.url));
+    let resumeAvailable = Boolean(
+      resumeMetadata &&
+      resumeAsset &&
       resumeAsset.type === 'application/pdf' &&
-      resumeAsset.blob.type === 'application/pdf' &&
-      resumeAsset.blob.size === resumeMetadata.size);
-    if (resumeAvailable) {
+      (resumeHasRemoteUrl || (
+        resumeAsset.blob instanceof Blob &&
+        resumeAsset.blob.type === 'application/pdf' &&
+        resumeAsset.blob.size === resumeMetadata.size
+      ))
+    );
+    if (resumeAvailable && !resumeHasRemoteUrl && resumeAsset.blob instanceof Blob) {
       const header = new Uint8Array(await resumeAsset.blob.slice(0, 1024).arrayBuffer());
       let headerText = '';
       header.forEach((byte) => { headerText += String.fromCharCode(byte); });
       resumeAvailable = headerText.includes('%PDF-');
     }
+
+    const localProjectCount = localSnapshot && Array.isArray(localSnapshot.projects) ? localSnapshot.projects.length : 0;
+    const localAssetCount = localSnapshot && Array.isArray(localSnapshot.assets) ? localSnapshot.assets.length : 0;
+    const localNote = (count, unit) => centralized && count > 0 ? ` · ${count} ${unit} in local IndexedDB` : '';
 
     const addMetric = (label, value, detail) => {
       const card = createElement('article', 'overview-metric');
@@ -288,26 +345,57 @@
       container.append(card);
     };
 
-    addMetric('Projects', projects.length, `${publishedProjects} published · ${projects.length - publishedProjects} unpublished`);
-    addMetric('Research papers', papers.length, `${publishedPapers} published · ${papers.length - publishedPapers} drafts`);
-    addMetric('Dynamic sections', sections.length, `${publishedSections} published · ${sections.length - publishedSections} drafts`);
-    addMetric('Section entries', entries.length, `${publishedEntries} published · ${entries.length - publishedEntries} drafts`);
-    addMetric('Learning entries', learning.length, `${publishedLearning} published · ${learning.length - publishedLearning} drafts`);
+    addMetric(
+      'Projects',
+      effectiveProjects.length,
+      usingDefaultProjects
+        ? `${publishedProjects} published · ${effectiveProjects.length - publishedProjects} draft (built-in defaults active; 0 saved in centralized DB${localNote(localProjectCount, 'project(s)')})`
+        : `${publishedProjects} published · ${effectiveProjects.length - publishedProjects} unpublished (${centralized ? 'centralized DB' : 'IndexedDB'})`
+    );
+    addMetric('Research papers', papers.length, `${publishedPapers} published · ${papers.length - publishedPapers} drafts (${centralized ? 'centralized DB' : 'IndexedDB'})`);
+    addMetric('Dynamic sections', sections.length, `${publishedSections} published · ${sections.length - publishedSections} drafts (${centralized ? 'centralized DB' : 'IndexedDB'})`);
+    addMetric('Section entries', entries.length, `${publishedEntries} published · ${entries.length - publishedEntries} drafts (${centralized ? 'centralized DB' : 'IndexedDB'})`);
+    addMetric('Learning entries', learning.length, `${publishedLearning} published · ${learning.length - publishedLearning} drafts (${centralized ? 'centralized DB' : 'IndexedDB'})`);
     addMetric(
       'Saved skills',
-      savedSkillCount,
-      Array.isArray(savedSettings && savedSettings.skills)
+      hasSavedSkills ? savedSkillCount : defaultSkillCount,
+      hasSavedSkills
         ? `${savedSkillGroups.length} saved groups in profile settings.`
-        : `${defaultSkillCount} built-in skills across ${defaultSkillGroups.length} groups are used as Profile defaults.`
+        : `${defaultSkillCount} built-in default skills across ${defaultSkillGroups.length} groups active publicly (0 saved overrides).`
     );
     addMetric('Academic profiles', academicProfiles.length, 'Profile URLs saved in portfolio settings.');
     addMetric('Configured social links', configuredSocialLinks, 'GitHub and LinkedIn URLs saved in portfolio settings.');
     addMetric('Public contact URLs', publicContactUrl ? 1 : 0, 'Public contact link saved in Profile settings.');
-    addMetric('Experience records in IndexedDB', 0, 'No experience store exists; current public content is static markup.');
-    addMetric('Education records in IndexedDB', 0, 'No education store exists; current public content is static markup.');
+    addMetric(
+      'Experience records',
+      experienceRecords.length,
+      hasSavedExperience
+        ? `${countPublished(experienceRecords)} published in saved settings.`
+        : `${experienceRecords.length} built-in default record active publicly (0 saved overrides).`
+    );
+    addMetric(
+      'Education records',
+      educationRecords.length,
+      hasSavedEducation
+        ? `${countPublished(educationRecords)} published in saved settings.`
+        : `${educationRecords.length} built-in default records active publicly (0 saved overrides).`
+    );
     addMetric('Resume PDFs available', resumeAvailable ? 1 : 0, resumeAvailable ? 'Saved PDF asset verified.' : 'No verified Resume PDF is available.');
-    addMetric('Stored assets', assetCount, 'Images and PDFs in the IndexedDB assets store.');
-    status.textContent = 'Counts reflect current IndexedDB records. Static public content and built-in defaults are identified above.';
+    addMetric(
+      'Stored assets',
+      assetCount,
+      centralized
+        ? `Images and PDFs in centralized storage${localNote(localAssetCount, 'asset(s)')}.`
+        : 'Images and PDFs in the IndexedDB assets store.'
+    );
+
+    if (centralized) {
+      status.textContent = localProjectCount > 0 || localAssetCount > 0
+        ? `Showing centralized backend records and active built-in defaults. Unmigrated local IndexedDB data detected (${localProjectCount} project(s), ${localAssetCount} asset(s)); use Backup & Restore to migrate when ready.`
+        : 'Counts reflect centralized backend records alongside active built-in portfolio defaults.';
+    } else {
+      status.textContent = 'Counts reflect current IndexedDB records. Static public content and built-in defaults are identified above.';
+    }
   }
 
   function flattenTechnologies(technologies) {
@@ -326,7 +414,7 @@
 
   async function renderPublicProjects() {
     document.querySelectorAll('#projectsGrid .project-thumbnail').forEach((image) => {
-      URL.revokeObjectURL(image.src);
+      PortfolioStore.revokeAssetUrl(image.src);
     });
     currentProjects = (await PortfolioStore.listProjects())
       .filter((project) => project.published === true)
@@ -351,9 +439,10 @@
           asset = await PortfolioStore.getAsset(thumbnailId);
           assetCache.set(thumbnailId, asset || null);
         }
-        if (asset && asset.blob) {
+        const thumbUrl = PortfolioStore.resolveAssetUrl(asset);
+        if (thumbUrl) {
           const image = createElement('img', 'project-thumbnail');
-          image.src = URL.createObjectURL(asset.blob);
+          image.src = thumbUrl;
           image.alt = '';
           visual.append(image);
         }
@@ -534,12 +623,16 @@
     if (!supportedTargets.has(value)) throw new Error(`${label} must use a supported portfolio section.`);
   }
 
-  function appendPreview(container, blob, label, onRemove) {
+  function appendPreview(container, sourceOrBlob, label, onRemove) {
     const wrapper = createElement('div', 'media-preview-item');
     const image = createElement('img');
-    image.src = URL.createObjectURL(blob);
+    const src = sourceOrBlob instanceof Blob
+      ? URL.createObjectURL(sourceOrBlob)
+      : PortfolioStore.resolveAssetUrl(sourceOrBlob);
+    if (!src) return;
+    image.src = src;
     image.alt = label;
-    projectPreviewUrls.push(image.src);
+    if (src.startsWith('blob:')) projectPreviewUrls.push(src);
     const removeButton = createElement('button', 'media-remove-button', 'Remove');
     removeButton.type = 'button';
     removeButton.setAttribute('aria-label', `Remove ${label}`);
@@ -549,7 +642,7 @@
   }
 
   function cleanupProjectPreviewUrls() {
-    projectPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+    projectPreviewUrls.forEach((url) => PortfolioStore.revokeAssetUrl(url));
     projectPreviewUrls = [];
   }
 
@@ -567,7 +660,7 @@
       });
     } else if (project.media && project.media.thumbnailAssetId && !removedAssetIds.has(project.media.thumbnailAssetId)) {
       const asset = await PortfolioStore.getAsset(project.media.thumbnailAssetId);
-      if (asset) appendPreview(thumbnailContainer, asset.blob, 'Saved project thumbnail', () => {
+      if (asset) appendPreview(thumbnailContainer, asset, 'Saved project thumbnail', () => {
         removedAssetIds.add(asset.id);
         renderProjectMediaPreviews(project);
       });
@@ -578,7 +671,7 @@
     for (const assetId of retainedIds) {
       const asset = await PortfolioStore.getAsset(assetId);
       if (!asset) continue;
-      appendPreview(screenshotsContainer, asset.blob, asset.name || 'Saved project screenshot', () => {
+      appendPreview(screenshotsContainer, asset, asset.name || 'Saved project screenshot', () => {
         removedAssetIds.add(assetId);
         renderProjectMediaPreviews(project);
       });
@@ -799,12 +892,15 @@
         assetsToPut.push({ id, ownerId: project.id, role: 'screenshot', name: screenshot.name, type: screenshot.blob.type, blob: screenshot.blob });
       });
 
-      await PortfolioStore.saveProject(project, assetsToPut, [...removedAssetIds]);
-      await renderPublicProjects();
-      await renderManagedProjects();
-      cleanupProjectPreviewUrls();
-      projectEditorDialog.close();
-      showToast(previous ? 'Project updated and saved in this browser.' : 'Project added and saved in this browser.', false);
+      const submitBtn = projectForm.querySelector('button[type="submit"]');
+      await withBusyButton(submitBtn, 'Saving…', async () => {
+        await PortfolioStore.saveProject(project, assetsToPut, [...removedAssetIds]);
+        await renderPublicProjects();
+        await renderManagedProjects();
+        cleanupProjectPreviewUrls();
+        projectEditorDialog.close();
+        showToast(previous ? `Project updated. ${savedWhereLabel()}` : `Project added. ${savedWhereLabel()}`, false);
+      });
     }, 'Could not save project.');
   });
 
@@ -931,10 +1027,13 @@
       const entry = readLearningForm();
       if (!learningStatuses.has(entry.status)) throw new Error('Choose a valid learning status.');
       validateOptionalUrl(entry.codeUrl, 'Code / Repository URL');
-      await PortfolioStore.saveLearning(entry);
-      await refreshLearningViews();
-      learningEditorDialog.close();
-      showToast(editingLearningId ? 'Learning entry updated in this browser.' : 'Learning entry saved in this browser.', false);
+      const submitBtn = learningForm.querySelector('button[type="submit"]');
+      await withBusyButton(submitBtn, 'Saving…', async () => {
+        await PortfolioStore.saveLearning(entry);
+        await refreshLearningViews();
+        learningEditorDialog.close();
+        showToast(editingLearningId ? `Learning entry updated. ${savedWhereLabel()}` : `Learning entry saved. ${savedWhereLabel()}`, false);
+      });
     }, 'Could not save learning entry.');
   });
 
@@ -1089,18 +1188,21 @@
   });
 
   function revokeObjectUrl(url) {
-    if (url) URL.revokeObjectURL(url);
+    if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
   }
 
-  function setProfilePhoto(blob) {
+  function setProfilePhoto(assetOrBlob) {
     const photo = document.getElementById('profilePhoto');
     const placeholder = document.getElementById('profilePlaceholder');
     const viewButton = document.getElementById('viewProfilePhotoButton');
     revokeObjectUrl(photo.dataset.objectUrl);
-    if (blob) {
-      const url = URL.createObjectURL(blob);
+    const url = assetOrBlob instanceof Blob
+      ? URL.createObjectURL(assetOrBlob)
+      : PortfolioStore.resolveAssetUrl(assetOrBlob);
+    if (url) {
       photo.src = url;
-      photo.dataset.objectUrl = url;
+      if (url.startsWith('blob:')) photo.dataset.objectUrl = url;
+      else delete photo.dataset.objectUrl;
       photo.hidden = false;
       placeholder.hidden = true;
       viewButton.hidden = false;
@@ -1218,7 +1320,7 @@
 
   async function renderProfilePhoto() {
     const asset = await PortfolioStore.getProfilePhoto();
-    setProfilePhoto(asset ? asset.blob : null);
+    setProfilePhoto(asset || null);
     const preview = document.getElementById('managerPhotoCurrent');
     const viewButton = document.getElementById('viewSavedPhotoButton');
     const deleteButton = document.getElementById('deleteProfilePhotoButton');
@@ -1630,7 +1732,7 @@
   async function renderContactPhoto() {
     const asset = await PortfolioStore.getContactPhoto();
     revokeObjectUrl(contactPhotoSavedUrl);
-    contactPhotoSavedUrl = asset && asset.blob ? URL.createObjectURL(asset.blob) : '';
+    contactPhotoSavedUrl = PortfolioStore.resolveAssetUrl(asset);
     const preview = document.getElementById('managerContactPhotoCurrent');
     const viewButton = document.getElementById('viewSavedContactPhotoButton');
     const deleteButton = document.getElementById('deleteContactPhotoButton');
@@ -1763,35 +1865,39 @@
         validateOptionalUrl(rawUrl, `Additional social link #${index + 1}`);
         extraSocialLinks.push(customLabel ? { url: rawUrl, label: customLabel } : { url: rawUrl });
       });
-      await PortfolioStore.savePortfolioSettings({
-        ...previous,
-        name: String(values.get('name') || '').trim(),
-        professionalTitle: String(values.get('professionalTitle') || '').trim(),
-        heroKicker: String(values.get('heroKicker') || '').trim(),
-        heroEyebrow: String(values.get('heroEyebrow') || '').trim(),
-        heroIntroduction: String(values.get('heroIntroduction') || '').trim(),
-        heroProjectsLabel: String(values.get('heroProjectsLabel') || '').trim(),
-        heroProjectsHref,
-        heroContactLabel: String(values.get('heroContactLabel') || '').trim(),
-        heroContactHref,
-        heroResumeLabel: String(values.get('heroResumeLabel') || '').trim(),
-        profileCaption: String(values.get('profileCaption') || '').trim(),
-        metaDescription: String(values.get('metaDescription') || '').trim(),
-        aboutHeadingPrimary: String(values.get('aboutHeadingPrimary') || '').trim(),
-        aboutHeadingAccent: String(values.get('aboutHeadingAccent') || '').trim(),
-        aboutLead: String(values.get('aboutLead') || '').trim(),
-        aboutParagraphs,
-        aboutTags,
-        contactHeading: String(values.get('contactHeading') || '').trim(),
-        contactCopy: String(values.get('contactCopy') || '').trim(),
-        socialLinks: { ...(previous.socialLinks || {}), github, linkedin },
-        extraSocialLinks,
-        publicContactLabel: String(values.get('publicContactLabel') || '').trim(),
-        contactDetails: { ...(previous.contactDetails || {}), publicUrl }
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const statusEl = document.getElementById('settingsFormStatus');
+      if (statusEl) statusEl.textContent = 'Saving profile settings…';
+      await withBusyButton(submitBtn, 'Saving…', async () => {
+        await PortfolioStore.savePortfolioSettings({
+          ...previous,
+          name: String(values.get('name') || '').trim(),
+          professionalTitle: String(values.get('professionalTitle') || '').trim(),
+          heroKicker: String(values.get('heroKicker') || '').trim(),
+          heroEyebrow: String(values.get('heroEyebrow') || '').trim(),
+          heroIntroduction: String(values.get('heroIntroduction') || '').trim(),
+          heroProjectsLabel: String(values.get('heroProjectsLabel') || '').trim(),
+          heroProjectsHref,
+          heroContactLabel: String(values.get('heroContactLabel') || '').trim(),
+          heroContactHref,
+          heroResumeLabel: String(values.get('heroResumeLabel') || '').trim(),
+          profileCaption: String(values.get('profileCaption') || '').trim(),
+          metaDescription: String(values.get('metaDescription') || '').trim(),
+          aboutHeadingPrimary: String(values.get('aboutHeadingPrimary') || '').trim(),
+          aboutHeadingAccent: String(values.get('aboutHeadingAccent') || '').trim(),
+          aboutLead: String(values.get('aboutLead') || '').trim(),
+          aboutParagraphs,
+          aboutTags,
+          contactHeading: String(values.get('contactHeading') || '').trim(),
+          contactCopy: String(values.get('contactCopy') || '').trim(),
+          socialLinks: { ...(previous.socialLinks || {}), github, linkedin },
+          extraSocialLinks,
+          publicContactLabel: String(values.get('publicContactLabel') || '').trim(),
+          contactDetails: { ...(previous.contactDetails || {}), publicUrl }
+        });
+        if (statusEl) statusEl.textContent = `Profile settings ${savedWhereLabel().toLowerCase()}`;
+        showToast(`Profile settings ${savedWhereLabel().toLowerCase()}`, false);
       });
-      await renderAdminOverview();
-      document.getElementById('settingsFormStatus').textContent = 'Profile settings saved in this browser.';
-      showToast('Profile settings saved in this browser.', false);
     }, 'Could not save profile settings.');
   });
 
@@ -1812,7 +1918,10 @@
         ? await window.PortfolioImageCropper.openCropper(file, {
             kicker: 'PROFILE PHOTO · 1:1 SQUARE DEFAULT',
             title: file.name,
-            defaultAspect: '1:1'
+            defaultAspect: '1:1',
+            maxOutputEdge: 800,
+            preferWebp: true,
+            quality: 0.88
           })
         : await readImageFile(file);
       if (!result) {
@@ -1841,20 +1950,23 @@
     profilePhotoInput.value = '';
   });
 
-  document.getElementById('saveProfilePhotoButton').addEventListener('click', () => {
+  document.getElementById('saveProfilePhotoButton').addEventListener('click', (event) => {
+    const saveBtn = event.currentTarget;
     runSafely(async () => {
       if (!photoPreviewBlob) throw new Error('Choose and preview a photo before saving.');
-      await PortfolioStore.saveProfilePhoto({
-        id: makeId('profile-photo'),
-        ownerId: 'profile',
-        role: 'profile-photo',
-        name: photoPreviewName || (profilePhotoInput.files[0] ? profilePhotoInput.files[0].name : 'profile.webp'),
-        type: photoPreviewBlob.type,
-        blob: photoPreviewBlob
+      await withBusyButton(saveBtn, 'Uploading…', async () => {
+        await PortfolioStore.saveProfilePhoto({
+          id: makeId('profile-photo'),
+          ownerId: 'profile',
+          role: 'profile-photo',
+          name: photoPreviewName || (profilePhotoInput.files[0] ? profilePhotoInput.files[0].name : 'profile.webp'),
+          type: photoPreviewBlob.type,
+          blob: photoPreviewBlob
+        });
+        await renderProfilePhoto();
+        document.getElementById('cancelProfilePhotoButton').click();
+        showToast(`Profile photo ${savedWhereLabel().toLowerCase()}`, false);
       });
-      await renderProfilePhoto();
-      document.getElementById('cancelProfilePhotoButton').click();
-      showToast('Profile photo saved in this browser.', false);
     }, 'Could not save profile photo.');
   });
 
@@ -1949,18 +2061,20 @@
           HERO_PHOTO_MOBILE_MAX,
           HERO_PHOTO_MOBILE_DEFAULT
         );
-        const previous = await PortfolioStore.getPortfolioSettings();
-        await PortfolioStore.savePortfolioSettings({
-          ...previous,
-          heroPhotoSizeDesktop,
-          heroPhotoSizeMobile
+        await withBusyButton(saveHeroPhotoSizeBtn, 'Saving…', async () => {
+          const previous = await PortfolioStore.getPortfolioSettings();
+          await PortfolioStore.savePortfolioSettings({
+            ...previous,
+            heroPhotoSizeDesktop,
+            heroPhotoSizeMobile
+          });
+          applyHeroPhotoSizeSettings({
+            ...previous,
+            heroPhotoSizeDesktop,
+            heroPhotoSizeMobile
+          });
+          showToast(`Hero photo display sizes ${savedWhereLabel().toLowerCase()}`, false);
         });
-        applyHeroPhotoSizeSettings({
-          ...previous,
-          heroPhotoSizeDesktop,
-          heroPhotoSizeMobile
-        });
-        showToast('Hero photo display sizes saved in this browser.', false);
       }, 'Could not save Hero photo display sizes.');
     });
   }
@@ -1985,7 +2099,10 @@
           ? await window.PortfolioImageCropper.openCropper(file, {
               kicker: 'CONTACT SECTION IMAGE',
               title: file.name,
-              defaultAspect: 'original'
+              defaultAspect: 'original',
+              maxOutputEdge: 960,
+              preferWebp: true,
+              quality: 0.88
             })
           : await readImageFile(file);
         if (!result) {
@@ -2021,17 +2138,19 @@
     saveContactPhotoButton.addEventListener('click', () => {
       runSafely(async () => {
         if (!contactPhotoPreviewBlob) throw new Error('Choose and crop a Contact image before saving.');
-        await PortfolioStore.saveContactPhoto({
-          id: makeId('contact-photo'),
-          ownerId: 'contact',
-          role: 'contact-photo',
-          name: contactPhotoPreviewName || (contactPhotoInput && contactPhotoInput.files[0] ? contactPhotoInput.files[0].name : 'contact.webp'),
-          type: contactPhotoPreviewBlob.type,
-          blob: contactPhotoPreviewBlob
+        await withBusyButton(saveContactPhotoButton, 'Uploading…', async () => {
+          await PortfolioStore.saveContactPhoto({
+            id: makeId('contact-photo'),
+            ownerId: 'contact',
+            role: 'contact-photo',
+            name: contactPhotoPreviewName || (contactPhotoInput && contactPhotoInput.files[0] ? contactPhotoInput.files[0].name : 'contact.webp'),
+            type: contactPhotoPreviewBlob.type,
+            blob: contactPhotoPreviewBlob
+          });
+          await renderContactPhoto();
+          if (cancelContactPhotoButton) cancelContactPhotoButton.click();
+          showToast(`Contact section image ${savedWhereLabel().toLowerCase()}`, false);
         });
-        await renderContactPhoto();
-        if (cancelContactPhotoButton) cancelContactPhotoButton.click();
-        showToast('Contact section image saved in this browser.', false);
       }, 'Could not save Contact section image.');
     });
   }
@@ -2150,22 +2269,24 @@
           CONTACT_HEIGHT_MOBILE_MAX,
           CONTACT_HEIGHT_MOBILE_DEFAULT
         );
-        const previous = await PortfolioStore.getPortfolioSettings();
-        await PortfolioStore.savePortfolioSettings({
-          ...previous,
-          contactPhotoWidthDesktop,
-          contactPhotoHeightDesktop,
-          contactPhotoWidthMobile,
-          contactPhotoHeightMobile
+        await withBusyButton(saveContactPhotoSizeBtn, 'Saving…', async () => {
+          const previous = await PortfolioStore.getPortfolioSettings();
+          await PortfolioStore.savePortfolioSettings({
+            ...previous,
+            contactPhotoWidthDesktop,
+            contactPhotoHeightDesktop,
+            contactPhotoWidthMobile,
+            contactPhotoHeightMobile
+          });
+          applyContactPhotoSizeSettings({
+            ...previous,
+            contactPhotoWidthDesktop,
+            contactPhotoHeightDesktop,
+            contactPhotoWidthMobile,
+            contactPhotoHeightMobile
+          });
+          showToast(`Contact image display sizes ${savedWhereLabel().toLowerCase()}`, false);
         });
-        applyContactPhotoSizeSettings({
-          ...previous,
-          contactPhotoWidthDesktop,
-          contactPhotoHeightDesktop,
-          contactPhotoWidthMobile,
-          contactPhotoHeightMobile
-        });
-        showToast('Contact image display sizes saved in this browser.', false);
       }, 'Could not save Contact image display sizes.');
     });
   }
@@ -2394,17 +2515,19 @@
   if (saveContactContentLayoutBtn) {
     saveContactContentLayoutBtn.addEventListener('click', () => {
       runSafely(async () => {
-        const previous = await PortfolioStore.getPortfolioSettings();
-        const updated = {
-          ...previous,
-          contactCardOrder: [...draftContactCardOrder],
-          contactNameAlign: draftContactNameAlign,
-          contactDesignationAlign: draftContactDesignationAlign,
-          contactSocialAlign: draftContactSocialAlign
-        };
-        await PortfolioStore.savePortfolioSettings(updated);
-        applyContactContentLayoutSettings(updated);
-        showToast('Contact card content position saved in this browser.', false);
+        await withBusyButton(saveContactContentLayoutBtn, 'Saving…', async () => {
+          const previous = await PortfolioStore.getPortfolioSettings();
+          const updated = {
+            ...previous,
+            contactCardOrder: [...draftContactCardOrder],
+            contactNameAlign: draftContactNameAlign,
+            contactDesignationAlign: draftContactDesignationAlign,
+            contactSocialAlign: draftContactSocialAlign
+          };
+          await PortfolioStore.savePortfolioSettings(updated);
+          applyContactContentLayoutSettings(updated);
+          showToast(`Contact card content position ${savedWhereLabel().toLowerCase()}`, false);
+        });
       }, 'Could not save Contact card content position.');
     });
   }
@@ -2560,6 +2683,59 @@
       showToast('Portfolio data restored. A safety backup was downloaded before replacement.', false);
     }, 'Could not restore portfolio backup.');
   });
+
+  const cloudMigrationCard = document.getElementById('cloudMigrationCard');
+  const cloudMigrateFile = document.getElementById('cloudMigrateBackupFile');
+  const cloudMigrationReport = document.getElementById('cloudMigrationReport');
+  let pendingCloudMigrateDryRun = true;
+
+  if (cloudMigrationCard && window.PortfolioConfig && window.PortfolioConfig.isCentralizedEnabled()) {
+    cloudMigrationCard.hidden = false;
+
+    document.getElementById('dryRunCloudMigrateButton')?.addEventListener('click', () => {
+      pendingCloudMigrateDryRun = true;
+      cloudMigrateFile?.click();
+    });
+
+    document.getElementById('executeCloudMigrateButton')?.addEventListener('click', () => {
+      pendingCloudMigrateDryRun = false;
+      cloudMigrateFile?.click();
+    });
+
+    cloudMigrateFile?.addEventListener('change', (event) => {
+      const file = event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      runSafely(async () => {
+        const parsed = JSON.parse(await file.text());
+        PortfolioBackup.validatePayload(parsed);
+        if (!pendingCloudMigrateDryRun) {
+          const confirmed = await requestConfirmation(
+            'Migrate Version-5 backup to centralized backend?',
+            `Upload ${parsed.assets.length} asset(s) and import ${parsed.projects.length} project(s), ${parsed.learningEntries.length} learning entry/entries, and ${parsed.sections.length} section(s) into centralized storage? Existing IDs are skipped safely.`,
+            'Run Migration',
+            false
+          );
+          if (!confirmed) return;
+        }
+        const report = await PortfolioStore.migrateBackupToBackend(parsed, {
+          dryRun: pendingCloudMigrateDryRun,
+          conflictStrategy: 'skip'
+        });
+        if (cloudMigrationReport) {
+          cloudMigrationReport.hidden = false;
+          cloudMigrationReport.textContent = JSON.stringify(report, null, 2);
+        }
+        if (!pendingCloudMigrateDryRun) {
+          PortfolioStore.invalidateRemoteCache();
+          await loadManagement();
+          showToast(`Migration completed. ${report.verifiedAssetsCount}/${report.uploadedAssetsCount} uploaded assets verified.`, false);
+        } else {
+          showToast('Dry-run analysis completed. Review the migration report below.', false);
+        }
+      }, 'Could not run backup migration.');
+    });
+  }
 
   runSafely(async () => {
     await PortfolioStore.initialize(PortfolioSeedProjects);

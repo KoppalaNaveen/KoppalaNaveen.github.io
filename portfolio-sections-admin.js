@@ -984,11 +984,12 @@
   async function appendAssetImage(parent, assetId, alt, className) {
     if (!assetId) return;
     const asset = await PortfolioStore.getAsset(assetId);
-    if (!asset || !asset.blob || !imageTypes.has(asset.type)) return;
+    const imageUrl = PortfolioStore.resolveAssetUrl(asset);
+    if (!imageUrl || !imageTypes.has(asset.type)) return;
     const image = element('img', className || 'dynamic-entry-image');
     image.alt = alt;
-    image.src = URL.createObjectURL(asset.blob);
-    previewUrls.push(image.src);
+    image.src = imageUrl;
+    if (imageUrl.startsWith('blob:')) previewUrls.push(imageUrl);
     parent.append(image);
   }
 
@@ -1064,12 +1065,13 @@
       });
       if (entry.pdfAssetId) {
         const asset = await PortfolioStore.getAsset(entry.pdfAssetId);
-        if (asset && asset.blob && asset.type === 'application/pdf') {
+        const pdfUrl = PortfolioStore.resolveAssetUrl(asset);
+        if (asset && pdfUrl && asset.type === 'application/pdf') {
           const link = element('a', 'button button-secondary', 'View PDF');
-          link.href = URL.createObjectURL(asset.blob);
+          link.href = pdfUrl;
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
-          previewUrls.push(link.href);
+          if (pdfUrl.startsWith('blob:')) previewUrls.push(link.href);
           links.append(link);
         }
       }

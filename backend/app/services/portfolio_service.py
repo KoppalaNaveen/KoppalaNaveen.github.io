@@ -1,0 +1,811 @@
+from datetime import datetime, timezone
+import hashlib
+from typing import Any, Optional
+
+from fastapi import HTTPException, status
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.models.portfolio import (
+    Asset,
+    LearningEntry,
+    PortfolioSettings,
+    Project,
+    ResumeMetadata,
+    Section,
+    SectionEntry,
+)
+from app.schemas.portfolio import (
+    AssetOut,
+    LearningPayload,
+    PortfolioBundleResponse,
+    ProjectPayload,
+    ResumeMetadataPayload,
+    SectionEntryPayload,
+    SectionPayload,
+)
+from app.services.storage import StorageProvider, build_storage_key, validate_asset_bytes
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def serialize_asset(asset: Asset) -> AssetOut:
+    return AssetOut(
+        id=asset.id,
+        ownerId=asset.owner_id,
+        role=asset.role,
+        name=asset.filename,
+        type=asset.mime_type,
+        size=asset.size_bytes,
+        url=asset.public_url,
+    )
+
+
+def serialize_project(project: Project) -> dict[str, Any]:
+    return {
+        "id": project.id,
+        "title": project.title,
+        "categories": project.categories or [],
+        "shortDescription": project.short_description,
+        "overview": project.overview,
+        "status": project.status,
+        "startDate": project.start_date,
+        "completionDate": project.completion_date,
+        "technologies": project.technologies or {},
+        "details": project.details or {},
+        "links": project.links or {},
+        "media": project.media or {"thumbnailAssetId": None, "screenshotAssetIds": []},
+        "featured": bool(project.featured),
+        "published": bool(project.published),
+        "displayOrder": project.display_order,
+        "createdAt": project.created_at,
+        "updatedAt": project.updated_at,
+    }
+
+
+def serialize_learning(entry: LearningEntry) -> dict[str, Any]:
+    return {
+        **(entry.extra_data or {}),
+        "id": entry.id,
+        "topic": entry.topic,
+        "category": entry.category,
+        "date": entry.date,
+        "status": entry.status,
+        "published": bool(entry.published),
+        "displayOrder": entry.display_order,
+        "technologies": entry.technologies or [],
+        "codeUrl": entry.code_url,
+        "codeExamples": entry.code_examples,
+        "createdAt": entry.created_at,
+        "updatedAt": entry.updated_at,
+    }
+
+
+def serialize_section(section: Section) -> dict[str, Any]:
+    return {
+        **(section.extra_data or {}),
+        "id": section.id,
+        "sectionKind": section.section_kind,
+        "title": section.title,
+        "description": section.description,
+        "heading": section.heading,
+        "introduction": section.introduction,
+        "type": section.type,
+        "icon": section.icon,
+        "coverAssetId": section.cover_asset_id,
+        "displayOrder": section.display_order,
+        "published": bool(section.published),
+        "createdAt": section.created_at,
+        "updatedAt": section.updated_at,
+    }
+
+
+def serialize_section_entry(entry: SectionEntry) -> dict[str, Any]:
+    return {
+        "id": entry.id,
+        "sectionId": entry.section_id,
+        "title": entry.title,
+        "shortDescription": entry.short_description,
+        "fullDescription": entry.full_description,
+        "tags": entry.tags or [],
+        "externalLinks": entry.external_links or [],
+        "details": entry.details or {},
+        "coverAssetId": entry.cover_asset_id,
+        "imageAssetId": entry.image_asset_id,
+        "thumbnailAssetId": entry.thumbnail_asset_id,
+        "pdfAssetId": entry.pdf_asset_id,
+        "supplementaryAssetIds": entry.supplementary_asset_ids or [],
+        "displayOrder": entry.display_order,
+        "published": bool(entry.published),
+        "createdAt": entry.created_at,
+        "updatedAt": entry.updated_at,
+    }
+
+
+def serialize_resume(resume: Optional[ResumeMetadata]) -> Optional[dict[str, Any]]:
+    if resume is None:
+        return None
+    return {
+        "assetId": resume.asset_id,
+        "filename": resume.filename,
+        "mimeType": resume.mime_type,
+        "size": resume.size_bytes,
+        "uploadedAt": resume.uploaded_at,
+        "updatedAt": resume.updated_at,
+    }
+
+
+def _collect_asset_ids_from_bundle(
+    projects: list[dict[str, Any]],
+    sections: list[dict[str, Any]],
+    section_entries: list[dict[str, Any]],
+    settings_data: Optional[dict[str, Any]],
+    resume: Optional[dict[str, Any]],
+    profile_photo_id: Optional[str],
+    contact_photo_id: Optional[str],
+) -> set[str]:
+    ids: set[str] = set()
+    if profile_photo_id:
+        ids.add(profile_photo_id)
+    if contact_photo_id:
+        ids.add(contact_photo_id)
+    if settings_data:
+        for key in ("profilePhotoAssetId", "contactPhotoAssetId"):
+            val = settings_data.get(key)
+            if isinstance(val, str) and val:
+                ids.add(val)
+    if resume and isinstance(resume.get("assetId"), str):
+        ids.add(resume["assetId"])
+    for proj in projects:
+        media = proj.get("media") or {}
+        thumb = media.get("thumbnailAssetId")
+        if isinstance(thumb, str) and thumb:
+            ids.add(thumb)
+        for sid in media.get("screenshotAssetIds") or []:
+            if isinstance(sid, str) and sid:
+                ids.add(sid)
+    for sec in sections:
+        cid = sec.get("coverAssetId")
+        if isinstance(cid, str) and cid:
+            ids.add(cid)
+    for entry in section_entries:
+        for key in ("coverAssetId", "imageAssetId", "thumbnailAssetId", "pdfAssetId"):
+            val = entry.get(key)
+            if isinstance(val, str) and val:
+                ids.add(val)
+        for sid in entry.get("supplementaryAssetIds") or []:
+            if isinstance(sid, str) and sid:
+                ids.add(sid)
+    return ids
+
+
+def _get_postgres_bundle_raw(db: Session, *, include_unpublished: bool) -> dict[str, Any]:
+    if include_unpublished:
+        sql = text(
+            """
+            SELECT json_build_object(
+              'projects', COALESCE((
+                SELECT json_agg(json_build_object(
+                  'id', p.id, 'title', p.title, 'categories', p.categories,
+                  'shortDescription', p.short_description, 'overview', p.overview,
+                  'status', p.status, 'startDate', p.start_date, 'completionDate', p.completion_date,
+                  'technologies', p.technologies, 'details', p.details, 'links', p.links,
+                  'media', p.media, 'featured', p.featured, 'published', p.published,
+                  'displayOrder', p.display_order, 'createdAt', p.created_at, 'updatedAt', p.updated_at
+                ) ORDER BY p.display_order ASC) FROM projects p
+              ), '[]'::json),
+              'learningEntries', COALESCE((
+                SELECT json_agg(row_to_json(l.*) ORDER BY l.display_order ASC) FROM learning_entries l
+              ), '[]'::json),
+              'sections', COALESCE((
+                SELECT json_agg(row_to_json(s.*) ORDER BY s.display_order ASC) FROM sections s
+              ), '[]'::json),
+              'sectionEntries', COALESCE((
+                SELECT json_agg(json_build_object(
+                  'id', e.id, 'sectionId', e.section_id, 'title', e.title,
+                  'shortDescription', e.short_description, 'fullDescription', e.full_description,
+                  'tags', e.tags, 'externalLinks', e.external_links, 'details', e.details,
+                  'coverAssetId', e.cover_asset_id, 'imageAssetId', e.image_asset_id,
+                  'thumbnailAssetId', e.thumbnail_asset_id, 'pdfAssetId', e.pdf_asset_id,
+                  'supplementaryAssetIds', e.supplementary_asset_ids, 'displayOrder', e.display_order,
+                  'published', e.published, 'createdAt', e.created_at, 'updatedAt', e.updated_at
+                ) ORDER BY e.display_order ASC) FROM section_entries e
+              ), '[]'::json),
+              'settingsRow', (
+                SELECT json_build_object(
+                  'data', ps.data,
+                  'profilePhotoAssetId', ps.profile_photo_asset_id,
+                  'contactPhotoAssetId', ps.contact_photo_asset_id
+                ) FROM portfolio_settings ps WHERE ps.id = 'portfolio'
+              ),
+              'resumeRow', (
+                SELECT json_build_object(
+                  'assetId', rm.asset_id, 'filename', rm.filename, 'mimeType', rm.mime_type,
+                  'size', rm.size_bytes, 'uploadedAt', rm.uploaded_at, 'updatedAt', rm.updated_at
+                ) FROM resume_metadata rm WHERE rm.id = 'resume-pdf'
+              ),
+              'assets', COALESCE((
+                SELECT json_agg(json_build_object(
+                  'id', a.id, 'ownerId', a.owner_id, 'role', a.role,
+                  'name', a.filename, 'type', a.mime_type, 'size', a.size_bytes, 'url', a.public_url
+                )) FROM assets a
+              ), '[]'::json)
+            ) AS bundle
+            """
+        )
+    else:
+        sql = text(
+            """
+            SELECT json_build_object(
+              'projects', COALESCE((
+                SELECT json_agg(json_build_object(
+                  'id', p.id, 'title', p.title, 'categories', p.categories,
+                  'shortDescription', p.short_description, 'overview', p.overview,
+                  'status', p.status, 'startDate', p.start_date, 'completionDate', p.completion_date,
+                  'technologies', p.technologies, 'details', p.details, 'links', p.links,
+                  'media', p.media, 'featured', p.featured, 'published', p.published,
+                  'displayOrder', p.display_order, 'createdAt', p.created_at, 'updatedAt', p.updated_at
+                ) ORDER BY p.display_order ASC) FROM projects p WHERE p.published IS TRUE
+              ), '[]'::json),
+              'learningEntries', COALESCE((
+                SELECT json_agg(row_to_json(l.*) ORDER BY l.display_order ASC) FROM learning_entries l WHERE l.published IS TRUE
+              ), '[]'::json),
+              'sections', COALESCE((
+                SELECT json_agg(row_to_json(s.*) ORDER BY s.display_order ASC) FROM sections s WHERE s.published IS TRUE
+              ), '[]'::json),
+              'sectionEntries', COALESCE((
+                SELECT json_agg(json_build_object(
+                  'id', e.id, 'sectionId', e.section_id, 'title', e.title,
+                  'shortDescription', e.short_description, 'fullDescription', e.full_description,
+                  'tags', e.tags, 'externalLinks', e.external_links, 'details', e.details,
+                  'coverAssetId', e.cover_asset_id, 'imageAssetId', e.image_asset_id,
+                  'thumbnailAssetId', e.thumbnail_asset_id, 'pdfAssetId', e.pdf_asset_id,
+                  'supplementaryAssetIds', e.supplementary_asset_ids, 'displayOrder', e.display_order,
+                  'published', e.published, 'createdAt', e.created_at, 'updatedAt', e.updated_at
+                ) ORDER BY e.display_order ASC) FROM section_entries e WHERE e.published IS TRUE
+              ), '[]'::json),
+              'settingsRow', (
+                SELECT json_build_object(
+                  'data', ps.data,
+                  'profilePhotoAssetId', ps.profile_photo_asset_id,
+                  'contactPhotoAssetId', ps.contact_photo_asset_id
+                ) FROM portfolio_settings ps WHERE ps.id = 'portfolio'
+              ),
+              'resumeRow', (
+                SELECT json_build_object(
+                  'assetId', rm.asset_id, 'filename', rm.filename, 'mimeType', rm.mime_type,
+                  'size', rm.size_bytes, 'uploadedAt', rm.uploaded_at, 'updatedAt', rm.updated_at
+                ) FROM resume_metadata rm WHERE rm.id = 'resume-pdf'
+              ),
+              'assets', COALESCE((
+                SELECT json_agg(json_build_object(
+                  'id', a.id, 'ownerId', a.owner_id, 'role', a.role,
+                  'name', a.filename, 'type', a.mime_type, 'size', a.size_bytes, 'url', a.public_url
+                )) FROM assets a
+              ), '[]'::json)
+            ) AS bundle
+            """
+        )
+    return db.execute(sql).scalar() or {}
+
+
+def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> PortfolioBundleResponse:
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        raw = _get_postgres_bundle_raw(db, include_unpublished=include_unpublished)
+        projects = list(raw.get("projects") or [])
+        learning = [
+            {
+                **(row.get("extra_data") or {}),
+                "id": row["id"],
+                "topic": row["topic"],
+                "category": row["category"],
+                "date": row["date"],
+                "status": row["status"],
+                "published": bool(row["published"]),
+                "displayOrder": row["display_order"],
+                "technologies": row.get("technologies") or [],
+                "codeUrl": row.get("code_url") or "",
+                "codeExamples": row.get("code_examples") or "",
+                "createdAt": row.get("created_at") or "",
+                "updatedAt": row.get("updated_at") or "",
+            }
+            for row in (raw.get("learningEntries") or [])
+        ]
+        sections = [
+            {
+                **(row.get("extra_data") or {}),
+                "id": row["id"],
+                "sectionKind": row.get("section_kind") or "custom",
+                "title": row["title"],
+                "description": row.get("description") or "",
+                "heading": row.get("heading") or "",
+                "introduction": row.get("introduction") or "",
+                "type": row.get("type") or "Custom",
+                "icon": row.get("icon") or "",
+                "coverAssetId": row.get("cover_asset_id"),
+                "displayOrder": row["display_order"],
+                "published": bool(row["published"]),
+                "createdAt": row.get("created_at") or "",
+                "updatedAt": row.get("updated_at") or "",
+            }
+            for row in (raw.get("sections") or [])
+        ]
+        section_entries = list(raw.get("sectionEntries") or [])
+        settings_row = raw.get("settingsRow")
+        settings_data = dict(settings_row["data"]) if settings_row and settings_row.get("data") else None
+        profile_photo_id = settings_row.get("profilePhotoAssetId") if settings_row else None
+        contact_photo_id = settings_row.get("contactPhotoAssetId") if settings_row else None
+        if settings_data is not None:
+            if profile_photo_id:
+                settings_data["profilePhotoAssetId"] = profile_photo_id
+            if contact_photo_id:
+                settings_data["contactPhotoAssetId"] = contact_photo_id
+        if not include_unpublished:
+            archived = set((settings_data or {}).get("archivedPortfolioSections") or [])
+            published_section_ids = {
+                sec["id"] for sec in sections if f"custom:{sec['id']}" not in archived
+            }
+            sections = [sec for sec in sections if sec["id"] in published_section_ids]
+            section_entries = [entry for entry in section_entries if entry["sectionId"] in published_section_ids]
+        resume = raw.get("resumeRow")
+        raw_assets = list(raw.get("assets") or [])
+        if include_unpublished:
+            assets_map = {item["id"]: AssetOut(**item) for item in raw_assets}
+        else:
+            referenced_ids = _collect_asset_ids_from_bundle(
+                projects, sections, section_entries, settings_data, resume, profile_photo_id, contact_photo_id
+            )
+            assets_map = {
+                item["id"]: AssetOut(**item) for item in raw_assets if item["id"] in referenced_ids
+            }
+        return PortfolioBundleResponse(
+            projects=projects,
+            learningEntries=learning,
+            sections=sections,
+            sectionEntries=section_entries,
+            settings=settings_data,
+            resume=resume,
+            profilePhotoId=profile_photo_id,
+            contactPhotoId=contact_photo_id,
+            assets=assets_map,
+        )
+
+    proj_stmt = select(Project).order_by(Project.display_order.asc())
+    learn_stmt = select(LearningEntry).order_by(LearningEntry.display_order.asc())
+    sec_stmt = select(Section).order_by(Section.display_order.asc())
+    entry_stmt = select(SectionEntry).order_by(SectionEntry.display_order.asc())
+
+    if not include_unpublished:
+        proj_stmt = proj_stmt.where(Project.published.is_(True))
+        learn_stmt = learn_stmt.where(LearningEntry.published.is_(True))
+        sec_stmt = sec_stmt.where(Section.published.is_(True))
+        entry_stmt = entry_stmt.where(SectionEntry.published.is_(True))
+
+    projects_rows = list(db.scalars(proj_stmt))
+    learning_rows = list(db.scalars(learn_stmt))
+    section_rows = list(db.scalars(sec_stmt))
+    entry_rows = list(db.scalars(entry_stmt))
+
+    settings_row = db.get(PortfolioSettings, "portfolio")
+    settings_data = dict(settings_row.data) if settings_row and settings_row.data else None
+    profile_photo_id = settings_row.profile_photo_asset_id if settings_row else None
+    contact_photo_id = settings_row.contact_photo_asset_id if settings_row else None
+    if settings_data is not None:
+        if profile_photo_id:
+            settings_data["profilePhotoAssetId"] = profile_photo_id
+        if contact_photo_id:
+            settings_data["contactPhotoAssetId"] = contact_photo_id
+
+    if not include_unpublished:
+        published_section_ids = {sec.id for sec in section_rows}
+        archived = set((settings_data or {}).get("archivedPortfolioSections") or [])
+        published_section_ids = {
+            sid for sid in published_section_ids if f"custom:{sid}" not in archived
+        }
+        section_rows = [sec for sec in section_rows if sec.id in published_section_ids]
+        entry_rows = [entry for entry in entry_rows if entry.section_id in published_section_ids]
+
+    projects = [serialize_project(item) for item in projects_rows]
+    learning = [serialize_learning(item) for item in learning_rows]
+    sections = [serialize_section(item) for item in section_rows]
+    section_entries = [serialize_section_entry(item) for item in entry_rows]
+    resume_row = db.get(ResumeMetadata, "resume-pdf")
+    resume = serialize_resume(resume_row)
+
+    if include_unpublished:
+        all_assets = list(db.scalars(select(Asset)))
+    else:
+        referenced_ids = _collect_asset_ids_from_bundle(
+            projects, sections, section_entries, settings_data, resume, profile_photo_id, contact_photo_id
+        )
+        all_assets = list(db.scalars(select(Asset).where(Asset.id.in_(referenced_ids)))) if referenced_ids else []
+
+    assets_map = {asset.id: serialize_asset(asset) for asset in all_assets}
+
+    return PortfolioBundleResponse(
+        projects=projects,
+        learningEntries=learning,
+        sections=sections,
+        sectionEntries=section_entries,
+        settings=settings_data,
+        resume=resume,
+        profilePhotoId=profile_photo_id,
+        contactPhotoId=contact_photo_id,
+        assets=assets_map,
+    )
+
+
+def upsert_project(db: Session, payload: ProjectPayload) -> dict[str, Any]:
+    now = _iso_now()
+    existing = db.get(Project, payload.id)
+    if existing is None:
+        existing = Project(id=payload.id, created_at=payload.createdAt or now)
+        db.add(existing)
+
+    existing.title = payload.title.strip()
+    existing.status = payload.status.strip()
+    existing.published = bool(payload.published)
+    existing.featured = bool(payload.featured)
+    existing.display_order = payload.displayOrder
+    existing.categories = list(payload.categories)
+    existing.short_description = payload.shortDescription
+    existing.overview = payload.overview
+    existing.start_date = payload.startDate
+    existing.completion_date = payload.completionDate
+    existing.technologies = payload.technologies
+    existing.details = payload.details
+    existing.links = payload.links
+    existing.media = payload.media.model_dump()
+    existing.updated_at = payload.updatedAt or now
+    db.commit()
+    return serialize_project(existing)
+
+
+def delete_project(db: Session, storage: StorageProvider, project_id: str) -> None:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+
+    owned_assets = list(db.scalars(select(Asset).where(Asset.owner_id == project_id)))
+    for asset in owned_assets:
+        storage.delete_object(asset.storage_key)
+        db.delete(asset)
+    db.delete(project)
+    db.commit()
+
+
+def upsert_learning_entry(db: Session, payload: LearningPayload) -> dict[str, Any]:
+    now = _iso_now()
+    existing = db.get(LearningEntry, payload.id)
+    if existing is None:
+        existing = LearningEntry(id=payload.id, created_at=payload.createdAt or now)
+        db.add(existing)
+
+    known_keys = {
+        "id",
+        "topic",
+        "category",
+        "date",
+        "status",
+        "published",
+        "displayOrder",
+        "technologies",
+        "codeUrl",
+        "codeExamples",
+        "createdAt",
+        "updatedAt",
+    }
+    raw = payload.model_dump()
+    extra = {k: v for k, v in raw.items() if k not in known_keys}
+
+    existing.topic = payload.topic.strip()
+    existing.category = payload.category.strip() or "Uncategorized"
+    existing.date = payload.date
+    existing.status = payload.status
+    existing.published = bool(payload.published)
+    existing.display_order = payload.displayOrder
+    existing.technologies = list(payload.technologies)
+    existing.code_url = payload.codeUrl
+    existing.code_examples = payload.codeExamples
+    existing.extra_data = extra
+    existing.updated_at = now
+    db.commit()
+    return serialize_learning(existing)
+
+
+def delete_learning_entry(db: Session, entry_id: str) -> None:
+    entry = db.get(LearningEntry, entry_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Learning entry not found.")
+    db.delete(entry)
+    db.commit()
+
+
+def upsert_section(db: Session, payload: SectionPayload) -> dict[str, Any]:
+    now = _iso_now()
+    existing = db.get(Section, payload.id)
+    if existing is None:
+        existing = Section(id=payload.id, created_at=payload.createdAt or now)
+        db.add(existing)
+
+    known_keys = {
+        "id",
+        "sectionKind",
+        "title",
+        "description",
+        "heading",
+        "introduction",
+        "type",
+        "icon",
+        "coverAssetId",
+        "displayOrder",
+        "published",
+        "createdAt",
+        "updatedAt",
+    }
+    raw = payload.model_dump()
+    extra = {k: v for k, v in raw.items() if k not in known_keys}
+
+    existing.section_kind = payload.sectionKind or "custom"
+    existing.title = payload.title.strip()
+    existing.description = payload.description
+    existing.heading = payload.heading
+    existing.introduction = payload.introduction
+    existing.type = payload.type
+    existing.icon = payload.icon
+    existing.cover_asset_id = payload.coverAssetId
+    existing.display_order = payload.displayOrder
+    existing.published = bool(payload.published)
+    existing.extra_data = extra
+    existing.updated_at = payload.updatedAt or now
+    db.commit()
+    return serialize_section(existing)
+
+
+def delete_section(db: Session, storage: StorageProvider, section_id: str) -> None:
+    section = db.get(Section, section_id)
+    if section is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found.")
+
+    entries = list(db.scalars(select(SectionEntry).where(SectionEntry.section_id == section_id)))
+    owner_ids = [section_id, *[entry.id for entry in entries]]
+    owned_assets = list(db.scalars(select(Asset).where(Asset.owner_id.in_(owner_ids))))
+    for asset in owned_assets:
+        storage.delete_object(asset.storage_key)
+        db.delete(asset)
+    db.delete(section)
+    db.commit()
+
+
+def upsert_section_entry(db: Session, payload: SectionEntryPayload) -> dict[str, Any]:
+    parent_section = db.get(Section, payload.sectionId)
+    if parent_section is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent section not found.")
+
+    now = _iso_now()
+    existing = db.get(SectionEntry, payload.id)
+    if existing is None:
+        existing = SectionEntry(id=payload.id, created_at=payload.createdAt or now)
+        db.add(existing)
+
+    existing.section_id = payload.sectionId
+    existing.title = payload.title.strip()
+    existing.short_description = payload.shortDescription
+    existing.full_description = payload.fullDescription
+    existing.tags = list(payload.tags)
+    existing.external_links = list(payload.externalLinks)
+    existing.details = dict(payload.details)
+    existing.cover_asset_id = payload.coverAssetId
+    existing.image_asset_id = payload.imageAssetId
+    existing.thumbnail_asset_id = payload.thumbnailAssetId
+    existing.pdf_asset_id = payload.pdfAssetId
+    existing.supplementary_asset_ids = list(payload.supplementaryAssetIds)
+    existing.display_order = payload.displayOrder
+    existing.published = bool(payload.published)
+    existing.updated_at = payload.updatedAt or now
+    db.commit()
+    return serialize_section_entry(existing)
+
+
+def delete_section_entry(db: Session, storage: StorageProvider, entry_id: str) -> None:
+    entry = db.get(SectionEntry, entry_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section entry not found.")
+
+    owned_assets = list(db.scalars(select(Asset).where(Asset.owner_id == entry_id)))
+    for asset in owned_assets:
+        storage.delete_object(asset.storage_key)
+        db.delete(asset)
+    db.delete(entry)
+    db.commit()
+
+
+def update_portfolio_settings(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    now = _iso_now()
+    row = db.get(PortfolioSettings, "portfolio")
+    if row is None:
+        row = PortfolioSettings(id="portfolio", created_at=now, data={})
+        db.add(row)
+
+    merged = dict(payload)
+    merged["id"] = "portfolio"
+    merged["createdAt"] = row.created_at or now
+    merged["updatedAt"] = now
+
+    row.data = merged
+    row.profile_photo_asset_id = merged.get("profilePhotoAssetId") or None
+    row.contact_photo_asset_id = merged.get("contactPhotoAssetId") or None
+    row.updated_at = now
+    db.commit()
+    return merged
+
+
+def upload_asset(
+    db: Session,
+    storage: StorageProvider,
+    *,
+    asset_id: str,
+    owner_id: Optional[str],
+    role: str,
+    filename: str,
+    mime_type: str,
+    data: bytes,
+    activate_setting: Optional[str] = None,
+) -> tuple[AssetOut, Optional[str]]:
+    validate_asset_bytes(role=role, mime_type=mime_type, data=data)
+    incoming_sha256 = hashlib.sha256(data).hexdigest()
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    replaced_storage_key: Optional[str] = None
+
+    settings_row: Optional[PortfolioSettings] = None
+    previous_asset_id: Optional[str] = None
+    if activate_setting in ("profilePhotoAssetId", "contactPhotoAssetId"):
+        settings_row = db.get(PortfolioSettings, "portfolio")
+        if settings_row is not None:
+            previous_asset_id = (
+                settings_row.profile_photo_asset_id
+                if activate_setting == "profilePhotoAssetId"
+                else settings_row.contact_photo_asset_id
+            )
+            if previous_asset_id:
+                prev_asset = db.get(Asset, previous_asset_id)
+                if prev_asset is not None and prev_asset.sha256 == incoming_sha256:
+                    # Identical bytes already active; skip redundant Storage upload.
+                    return serialize_asset(prev_asset), None
+
+    storage_key = build_storage_key(role, asset_id, filename)
+    stored = storage.upload_bytes(storage_key=storage_key, data=data, content_type=mime_type)
+
+    existing = db.get(Asset, asset_id)
+    if existing is None:
+        existing = Asset(
+            id=asset_id,
+            owner_id=owner_id,
+            role=role,
+            filename=filename,
+            mime_type=mime_type,
+            size_bytes=stored.size_bytes,
+            storage_key=stored.storage_key,
+            public_url=stored.public_url,
+            sha256=stored.sha256,
+            created_at=now_dt,
+            updated_at=now_dt,
+        )
+        db.add(existing)
+    else:
+        if existing.storage_key != stored.storage_key:
+            replaced_storage_key = existing.storage_key
+        existing.owner_id = owner_id
+        existing.role = role
+        existing.filename = filename
+        existing.mime_type = mime_type
+        existing.size_bytes = stored.size_bytes
+        existing.storage_key = stored.storage_key
+        existing.public_url = stored.public_url
+        existing.sha256 = stored.sha256
+        existing.updated_at = now_dt
+
+    if activate_setting in ("profilePhotoAssetId", "contactPhotoAssetId"):
+        db.flush()
+        if settings_row is None:
+            settings_row = PortfolioSettings(id="portfolio", created_at=now_iso, data={})
+            db.add(settings_row)
+        next_data = dict(settings_row.data or {})
+        next_data["id"] = "portfolio"
+        next_data[activate_setting] = existing.id
+        next_data["updatedAt"] = now_iso
+        settings_row.data = next_data
+        if activate_setting == "profilePhotoAssetId":
+            settings_row.profile_photo_asset_id = existing.id
+        else:
+            settings_row.contact_photo_asset_id = existing.id
+        settings_row.updated_at = now_iso
+
+        if previous_asset_id and previous_asset_id != existing.id:
+            old_asset = db.get(Asset, previous_asset_id)
+            if old_asset is not None:
+                replaced_storage_key = old_asset.storage_key
+                db.delete(old_asset)
+
+    db.commit()
+    return serialize_asset(existing), replaced_storage_key
+
+
+def delete_asset(db: Session, storage: StorageProvider, asset_id: str) -> None:
+    asset = db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found.")
+
+    resume = db.get(ResumeMetadata, "resume-pdf")
+    if resume is not None and resume.asset_id == asset_id:
+        db.delete(resume)
+
+    settings_row = db.get(PortfolioSettings, "portfolio")
+    if settings_row is not None:
+        updated_data = dict(settings_row.data or {})
+        changed = False
+        if settings_row.profile_photo_asset_id == asset_id:
+            settings_row.profile_photo_asset_id = None
+            updated_data.pop("profilePhotoAssetId", None)
+            changed = True
+        if settings_row.contact_photo_asset_id == asset_id:
+            settings_row.contact_photo_asset_id = None
+            updated_data.pop("contactPhotoAssetId", None)
+            changed = True
+        if changed:
+            settings_row.data = updated_data
+            settings_row.updated_at = _iso_now()
+
+    storage.delete_object(asset.storage_key)
+    db.delete(asset)
+    db.commit()
+
+
+def activate_resume(db: Session, payload: ResumeMetadataPayload) -> dict[str, Any]:
+    asset = db.get(Asset, payload.assetId)
+    if asset is None or asset.role != "resume" or asset.mime_type != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Referenced resume asset does not exist or is not a valid PDF.",
+        )
+
+    existing = db.get(ResumeMetadata, "resume-pdf")
+    if existing is None:
+        existing = ResumeMetadata(
+            id="resume-pdf",
+            asset_id=payload.assetId,
+            filename=payload.filename,
+            mime_type=payload.mimeType,
+            size_bytes=payload.size,
+            uploaded_at=payload.uploadedAt,
+            updated_at=payload.updatedAt,
+        )
+        db.add(existing)
+    else:
+        existing.asset_id = payload.assetId
+        existing.filename = payload.filename
+        existing.mime_type = payload.mimeType
+        existing.size_bytes = payload.size
+        existing.uploaded_at = payload.uploadedAt
+        existing.updated_at = payload.updatedAt
+
+    db.commit()
+    return serialize_resume(existing) or {}
+
+
+def delete_resume(db: Session, storage: StorageProvider) -> None:
+    existing = db.get(ResumeMetadata, "resume-pdf")
+    if existing is None:
+        return
+    asset_id = existing.asset_id
+    db.delete(existing)
+    db.flush()
+    asset = db.get(Asset, asset_id)
+    if asset is not None and asset.role == "resume":
+        storage.delete_object(asset.storage_key)
+        db.delete(asset)
+    db.commit()

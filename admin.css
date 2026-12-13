@@ -2656,3 +2656,28 @@ body.admin-page {
     animation: none !important;
   }
 }
+
+.admin-auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.admin-text-link {
+  border: none;
+  background: transparent;
+  padding: 4px 2px;
+  color: var(--admin-accent-strong);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.admin-text-link:hover {
+  color: var(--admin-accent);
+}

@@ -142,6 +142,7 @@
   }
 
   async function saveSettings() {
+    if (saving) return false;
     const previous = clone(settings);
     saving = true;
     try {
@@ -704,6 +705,8 @@
     const countPublished = (records) => records.filter((record) => record.published === true).length;
     const source = (key) => savedSettings && Array.isArray(savedSettings[key]) ? 'Saved settings' : 'Built-in defaults';
     const publishedRecordText = (records) => `${records.length} record${records.length === 1 ? '' : 's'} · ${countPublished(records)} published`;
+    const isCentralized = Boolean(window.PortfolioConfig && window.PortfolioConfig.isCentralizedEnabled());
+    const dbSource = isCentralized ? 'Centralized DB' : 'IndexedDB';
     const settingsCounts = {
       hero: ['1 profile', savedSettings ? 'Saved settings' : 'Built-in defaults'],
       about: [`${(profile.aboutParagraphs || []).length} paragraphs`, source('aboutParagraphs')],
@@ -712,13 +715,21 @@
         source('skills')
       ],
       services: [publishedRecordText(profile.services || []), source('services')],
-      projects: [publishedRecordText(projects), 'IndexedDB'],
-      research: [publishedRecordText(papers), 'IndexedDB'],
-      learning: [publishedRecordText(learning), 'IndexedDB'],
+      projects: [
+        projects.length
+          ? publishedRecordText(projects)
+          : (isCentralized && Array.isArray(window.PortfolioSeedProjects)
+            ? `${window.PortfolioSeedProjects.length} built-in defaults`
+            : publishedRecordText(projects)),
+        projects.length ? dbSource : (isCentralized ? 'Built-in defaults' : dbSource)
+      ],
+      research: [publishedRecordText(papers), dbSource],
+      learning: [publishedRecordText(learning), dbSource],
       experience: [publishedRecordText(profile.experience || []), source('experience')],
       education: [publishedRecordText(profile.education || []), source('education')],
-      resume: [resume && resume.metadata && resume.asset && resume.asset.blob instanceof Blob &&
-        resume.asset.type === 'application/pdf' && resume.asset.blob.type === 'application/pdf'
+      resume: [resume && resume.metadata && resume.asset &&
+        resume.asset.type === 'application/pdf' &&
+        (Boolean(resume.asset.url) || (resume.asset.blob instanceof Blob && resume.asset.blob.type === 'application/pdf'))
         ? '1 available PDF' : '0 available PDFs', 'Resume manager'],
       contact: ['1 contact configuration', savedSettings ? 'Saved settings' : 'Built-in defaults'],
       footer: [publishedRecordText(profile.footerLinks || []), source('footerLinks')]

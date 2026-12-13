@@ -549,9 +549,10 @@
     return { sx, sy, sw, sh };
   }
 
-  function computeOutputDimensions(sw, sh) {
+  function computeOutputDimensions(sw, sh, maxOutputEdge) {
+    const cap = Number.isFinite(maxOutputEdge) && maxOutputEdge > 0 ? maxOutputEdge : MAX_OUTPUT_EDGE;
     const maxEdge = Math.max(sw, sh);
-    const scale = maxEdge > MAX_OUTPUT_EDGE ? MAX_OUTPUT_EDGE / maxEdge : 1;
+    const scale = maxEdge > cap ? cap / maxEdge : 1;
     return {
       outW: Math.max(1, Math.round(sw * scale)),
       outH: Math.max(1, Math.round(sh * scale))
@@ -582,7 +583,7 @@
     box.style.height = `${crop.h}px`;
 
     const { sx, sy, sw, sh } = computeSourceCropRect(activeSession);
-    const { outW, outH } = computeOutputDimensions(sw, sh);
+    const { outW, outH } = computeOutputDimensions(sw, sh, activeSession.maxOutputEdge);
 
     const previewScale = Math.min(240 / outW, 136 / outH, 1);
     previewCanvas.width = Math.max(1, Math.round(outW * previewScale));
@@ -602,7 +603,11 @@
     dialogEl.querySelector('#cropperOutputNote').textContent = `${activeSession.outputMime.replace('image/', '').toUpperCase()} · ${outW}×${outH}px`;
   }
 
-  function determineOutputFormat(file) {
+  function determineOutputFormat(file, options = {}) {
+    if (options.preferWebp) {
+      const q = Number.isFinite(options.quality) ? options.quality : 0.88;
+      return { mime: 'image/webp', quality: q, ext: 'webp' };
+    }
     const type = String(file.type || '').toLowerCase();
     if (type === 'image/png' || /\.png$/i.test(file.name)) {
       return { mime: 'image/png', quality: undefined, ext: 'png' };
@@ -615,7 +620,7 @@
 
   async function exportCroppedImage(session) {
     const { sx, sy, sw, sh } = computeSourceCropRect(session);
-    const { outW, outH } = computeOutputDimensions(sw, sh);
+    const { outW, outH } = computeOutputDimensions(sw, sh, session.maxOutputEdge);
     const outCanvas = document.createElement('canvas');
     outCanvas.width = outW;
     outCanvas.height = outH;
@@ -664,7 +669,10 @@
     const source = await decodeImageWithOrientation(file);
     const origW = source.naturalWidth || source.width;
     const origH = source.naturalHeight || source.height;
-    const format = determineOutputFormat(file);
+    const format = determineOutputFormat(file, options);
+    const maxOutputEdge = Number.isFinite(options.maxOutputEdge) && options.maxOutputEdge > 0
+      ? options.maxOutputEdge
+      : MAX_OUTPUT_EDGE;
     const defaultAspect = ASPECT_PRESETS.some((p) => p.key === options.defaultAspect)
       ? options.defaultAspect
       : 'original';
@@ -684,6 +692,7 @@
         defaultAspectKey: defaultAspect,
         aspectKey: defaultAspect,
         rotatedCanvas: buildRotatedCanvas(source, 0),
+        maxOutputEdge,
         outputMime: format.mime,
         outputQuality: format.quality,
         outputExt: format.ext,

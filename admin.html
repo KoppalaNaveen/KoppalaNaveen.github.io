@@ -24,9 +24,9 @@
         </span>
       </a>
       <div class="admin-topbar-actions">
-        <span class="admin-origin-pill" title="Browser-local IndexedDB origin">
+        <span class="admin-origin-pill" id="adminOriginPill" title="Browser-local IndexedDB origin">
           <span class="origin-dot" aria-hidden="true"></span>
-          <span>IndexedDB · Local Origin</span>
+          <span id="adminOriginLabel">IndexedDB · Local Origin</span>
         </span>
         <a class="button button-secondary admin-topbar-link" href="index.html">Public Portfolio ↗</a>
       </div>
@@ -38,9 +38,9 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
         </div>
         <div class="admin-card-heading-copy">
-          <p class="eyebrow">BROWSER-LOCAL WORKSPACE</p>
+          <p class="eyebrow" id="adminCardEyebrow">BROWSER-LOCAL WORKSPACE</p>
           <h1 id="adminTitle">Portfolio manager</h1>
-          <p class="admin-intro">Portfolio data is stored in this browser using IndexedDB. This local passphrase is only a casual access gate: it is not secure authentication and cannot protect a publicly hosted website or data from someone with browser access.</p>
+          <p class="admin-intro" id="adminCardIntro">Portfolio data is stored in this browser using IndexedDB. This local passphrase is only a casual access gate: it is not secure authentication and cannot protect a publicly hosted website or data from someone with browser access.</p>
         </div>
       </div>
 
@@ -62,6 +62,63 @@
           <label for="adminPassword">Passphrase</label>
           <input id="adminPassword" name="password" type="password" autocomplete="current-password" required />
           <button class="button button-primary admin-login-button" id="adminLoginButton" type="submit">Unlock dashboard</button>
+        </form>
+      </section>
+
+      <section id="centralAdminLogin" class="admin-auth-panel" hidden aria-labelledby="centralLoginTitle">
+        <h2 id="centralLoginTitle">Admin sign in</h2>
+        <p class="admin-intro">Sign in with your centralized administrator account to manage portfolio content and media across all devices.</p>
+        <form id="centralLoginForm" novalidate>
+          <label for="centralLoginEmail">Admin email</label>
+          <input id="centralLoginEmail" name="email" type="email" autocomplete="username" required />
+          <label for="centralLoginPassword">Password</label>
+          <input id="centralLoginPassword" name="password" type="password" autocomplete="current-password" required />
+          <div class="admin-auth-actions">
+            <button class="button button-primary admin-login-button" id="centralLoginButton" type="submit">Sign in to dashboard</button>
+            <button class="admin-text-link" id="openForgotPasswordButton" type="button">Forgot password?</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="adminForgotPassword" class="admin-auth-panel" hidden aria-labelledby="forgotPasswordTitle">
+        <h2 id="forgotPasswordTitle">Reset admin password</h2>
+        <p class="admin-intro">Enter your registered admin email address to receive a 6-digit one-time verification code via Brevo.</p>
+        <form id="forgotPasswordForm" novalidate>
+          <label for="forgotEmail">Registered admin email</label>
+          <input id="forgotEmail" name="email" type="email" autocomplete="email" required />
+          <div class="admin-auth-actions">
+            <button class="button button-primary admin-login-button" id="sendOtpButton" type="submit">Send 6-digit OTP</button>
+            <button class="admin-text-link" data-back-to-login type="button">← Back to sign in</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="adminVerifyOtp" class="admin-auth-panel" hidden aria-labelledby="verifyOtpTitle">
+        <h2 id="verifyOtpTitle">Enter verification code</h2>
+        <p class="admin-intro">Enter the 6-digit OTP sent to your email. Codes expire after 10 minutes.</p>
+        <form id="verifyOtpForm" novalidate>
+          <label for="verifyOtpCode">6-digit OTP</label>
+          <input id="verifyOtpCode" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required />
+          <div class="admin-auth-actions">
+            <button class="button button-primary admin-login-button" id="verifyOtpButton" type="submit">Verify code</button>
+            <button class="button button-secondary" id="resendOtpButton" type="button">Resend OTP</button>
+            <button class="admin-text-link" data-back-to-login type="button">← Back to sign in</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="adminResetPassword" class="admin-auth-panel" hidden aria-labelledby="resetPasswordTitle">
+        <h2 id="resetPasswordTitle">Create new password</h2>
+        <p class="admin-intro">Choose a new password (minimum 12 characters). Existing sessions across all devices will be logged out.</p>
+        <form id="resetPasswordForm" novalidate>
+          <label for="resetNewPassword">New password (12 characters minimum)</label>
+          <input id="resetNewPassword" name="newPassword" type="password" autocomplete="new-password" minlength="12" required />
+          <label for="resetConfirmPassword">Confirm new password</label>
+          <input id="resetConfirmPassword" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" required />
+          <div class="admin-auth-actions">
+            <button class="button button-primary admin-login-button" id="resetPasswordButton" type="submit">Save new password</button>
+            <button class="admin-text-link" data-back-to-login type="button">← Back to sign in</button>
+          </div>
         </form>
       </section>
 
@@ -847,6 +904,19 @@
                 <button class="button button-danger" id="restorePortfolioButton" type="button">Restore backup</button>
                 <input id="restorePortfolioFile" type="file" accept="application/json,.json,.zip,application/zip" class="visually-hidden" />
               </article>
+              <article class="backup-action-card" id="cloudMigrationCard" hidden>
+                <div class="backup-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"/><path d="M12 12v9"/><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/></svg>
+                </div>
+                <h4>Migrate Version-5 backup to cloud</h4>
+                <p>Validates and imports an exported Version-5 JSON backup into centralized PostgreSQL &amp; object storage without modifying local IndexedDB.</p>
+                <div class="editor-actions">
+                  <button class="button button-secondary" id="dryRunCloudMigrateButton" type="button">Dry-run JSON backup</button>
+                  <button class="button button-primary" id="executeCloudMigrateButton" type="button">Migrate JSON backup</button>
+                </div>
+                <input id="cloudMigrateBackupFile" type="file" accept="application/json,.json" class="visually-hidden" />
+                <pre id="cloudMigrationReport" class="migration-preview" hidden></pre>
+              </article>
             </div>
           </section>
         </div>
@@ -1117,11 +1187,12 @@
   </div>
 
   <script src="portfolio-defaults.js?v=contact-circular-1"></script>
-  <script src="portfolio-store.js?v=footer-favicon-social-1"></script>
+  <script src="portfolio-config.js?v=centralized-1"></script>
+  <script src="portfolio-store.js?v=centralized-1"></script>
   <script src="portfolio-research.js?v=research-management-1"></script>
-  <script src="portfolio-backup.js?v=footer-favicon-social-1"></script>
+  <script src="portfolio-backup.js?v=centralized-1"></script>
   <script src="image-cropper.js?v=cropper-1"></script>
-  <script src="admin-auth.js?v=contact-circular-1"></script>
+  <script src="admin-auth.js?v=centralized-1"></script>
   <script src="admin-ui.js?v=admin-redesign-2"></script>
 </body>
 </html>

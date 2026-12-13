@@ -108,17 +108,13 @@
       } else if (event.data.type === 'contact-photo-updated') {
         window.PortfolioStore.getContactPhoto()
           .then((contactAsset) => {
-            setContactImage(contactAsset && contactAsset.blob instanceof Blob
-              ? URL.createObjectURL(contactAsset.blob)
-              : '');
+            setContactImage(window.PortfolioStore.resolveAssetUrl(contactAsset));
           })
           .catch((error) => console.error('Updated Contact image could not be loaded.', error));
       } else if (event.data.type === 'profile-photo-updated') {
         window.PortfolioStore.getProfilePhoto()
           .then((profileAsset) => {
-            setProfileImage(profileAsset && profileAsset.blob instanceof Blob
-              ? URL.createObjectURL(profileAsset.blob)
-              : '');
+            setProfileImage(window.PortfolioStore.resolveAssetUrl(profileAsset));
             updateFaviconFromAsset(profileAsset);
           })
           .catch((error) => console.error('Updated profile image could not be loaded.', error));
@@ -142,10 +138,14 @@
     const downloadLink = document.getElementById('publicResumeDownload');
     const metadata = resume && resume.metadata;
     const asset = resume && resume.asset;
-    let usable = Boolean(metadata && asset && asset.blob instanceof Blob &&
-      asset.type === 'application/pdf' && asset.blob.type === 'application/pdf' &&
-      asset.blob.size === metadata.size);
-    if (usable) {
+    const hasRemoteUrl = Boolean(asset && typeof asset.url === 'string' && /^https?:\/\//i.test(asset.url));
+    let usable = Boolean(
+      metadata &&
+      asset &&
+      asset.type === 'application/pdf' &&
+      (hasRemoteUrl || (asset.blob instanceof Blob && asset.blob.type === 'application/pdf' && asset.blob.size === metadata.size))
+    );
+    if (usable && !hasRemoteUrl && asset.blob instanceof Blob) {
       try {
         usable = (await asset.blob.slice(0, 1024).text()).includes('%PDF-');
       } catch {
@@ -176,7 +176,9 @@
       return;
     }
 
-    publicResumeUrl = URL.createObjectURL(asset.blob);
+    publicResumeUrl = window.PortfolioStore
+      ? window.PortfolioStore.resolveAssetUrl(asset)
+      : URL.createObjectURL(asset.blob);
     if (heroResumeLink) heroResumeLink.hidden = false;
     resumeNavigationLinks.forEach((link) => {
       link.href = publicResumeUrl;
@@ -214,12 +216,13 @@
     if (!assetId || !window.PortfolioStore) return;
     try {
       const asset = await window.PortfolioStore.getAsset(assetId);
-      if (!asset || !asset.blob) return;
+      const imageUrl = window.PortfolioStore.resolveAssetUrl(asset);
+      if (!imageUrl) return;
       const image = createElement('img', className || 'dynamic-entry-image');
       image.alt = alt || '';
       image.loading = 'lazy';
-      image.src = URL.createObjectURL(asset.blob);
-      dynamicAssetUrls.push(image.src);
+      image.src = imageUrl;
+      if (imageUrl.startsWith('blob:')) dynamicAssetUrls.push(imageUrl);
       parent.append(image);
     } catch (error) {
       console.error('A dynamic section image could not be loaded.', error);
@@ -405,12 +408,13 @@
         if (entry.pdfAssetId && window.PortfolioStore) {
           try {
             const asset = await window.PortfolioStore.getAsset(entry.pdfAssetId);
-            if (asset && asset.blob && asset.type === 'application/pdf') {
+            const pdfUrl = window.PortfolioStore.resolveAssetUrl(asset);
+            if (asset && pdfUrl && asset.type === 'application/pdf') {
               const link = createElement('a', 'button button-secondary', isResearchSection ? 'Download paper PDF' : 'View PDF');
-              link.href = URL.createObjectURL(asset.blob);
+              link.href = pdfUrl;
               link.target = '_blank';
               link.rel = 'noopener noreferrer';
-              dynamicAssetUrls.push(link.href);
+              if (pdfUrl.startsWith('blob:')) dynamicAssetUrls.push(link.href);
               links.append(link);
             }
           } catch (error) {
@@ -421,12 +425,13 @@
           for (const assetId of entry.supplementaryAssetIds) {
             try {
               const asset = await window.PortfolioStore.getAsset(assetId);
-              if (!asset || !asset.blob || asset.type !== 'application/pdf') continue;
+              const suppUrl = window.PortfolioStore.resolveAssetUrl(asset);
+              if (!asset || !suppUrl || asset.type !== 'application/pdf') continue;
               const link = createElement('a', 'button button-secondary', `Supplementary: ${asset.name || 'PDF file'}`);
-              link.href = URL.createObjectURL(asset.blob);
+              link.href = suppUrl;
               link.download = asset.name || 'supplementary.pdf';
               link.rel = 'noopener noreferrer';
-              dynamicAssetUrls.push(link.href);
+              if (suppUrl.startsWith('blob:')) dynamicAssetUrls.push(link.href);
               links.append(link);
             } catch (error) {
               console.error('A research supplementary PDF could not be loaded.', error);
@@ -695,11 +700,11 @@
     const thumbnailId = project.media && project.media.thumbnailAssetId;
     if (thumbnailId && window.PortfolioStore) {
       window.PortfolioStore.getAsset(thumbnailId).then((asset) => {
-        if (!asset || !asset.blob || !card.isConnected) return;
+        const imageUrl = window.PortfolioStore.resolveAssetUrl(asset);
+        if (!imageUrl || !card.isConnected) return;
         const image = createElement('img', 'project-thumbnail');
         image.alt = `${project.title} preview`;
         image.loading = 'lazy';
-        const imageUrl = URL.createObjectURL(asset.blob);
         image.addEventListener('load', () => {
           placeholderTitle.hidden = true;
           schematic.hidden = true;
@@ -707,7 +712,7 @@
         }, { once: true });
         image.addEventListener('error', () => {
           image.remove();
-          URL.revokeObjectURL(imageUrl);
+          window.PortfolioStore.revokeAssetUrl(imageUrl);
           publicImageUrls = publicImageUrls.filter((url) => url !== imageUrl);
           placeholderTitle.hidden = false;
           schematic.hidden = false;
@@ -717,7 +722,7 @@
           console.error('A saved project thumbnail could not be displayed.', project.id);
         }, { once: true });
         image.src = imageUrl;
-        publicImageUrls.push(imageUrl);
+        if (imageUrl.startsWith('blob:')) publicImageUrls.push(imageUrl);
         visual.prepend(image);
       }).catch((error) => {
         console.error('A local project thumbnail could not be loaded.', error);
@@ -861,9 +866,9 @@
     const loadPreview = async () => {
       for (const assetId of previewAssetIds) {
         const asset = await window.PortfolioStore.getAsset(assetId).catch(() => null);
-        if (!asset || !asset.blob) continue;
-        const imageUrl = URL.createObjectURL(asset.blob);
-        publicImageUrls.push(imageUrl);
+        const imageUrl = window.PortfolioStore.resolveAssetUrl(asset);
+        if (!imageUrl) continue;
+        if (imageUrl.startsWith('blob:')) publicImageUrls.push(imageUrl);
         previewImage.src = imageUrl;
         previewImage.alt = `${project.title} project preview`;
         previewImage.onload = () => {
@@ -877,7 +882,7 @@
           previewPlaceholder.hidden = false;
           dialogSchematic.hidden = false;
           previewBox.classList.remove('has-real-image');
-          URL.revokeObjectURL(imageUrl);
+          window.PortfolioStore.revokeAssetUrl(imageUrl);
         };
         break;
       }
@@ -894,23 +899,23 @@
     screenshotHeading.hidden = true;
     screenshots.forEach((assetId, index) => {
       window.PortfolioStore.getAsset(assetId).then((asset) => {
-        if (!asset || !asset.blob || !screenshotGallery.isConnected) return;
+        const imageUrl = window.PortfolioStore.resolveAssetUrl(asset);
+        if (!imageUrl || !screenshotGallery.isConnected) return;
         const image = createElement('img', 'project-screenshot');
         image.alt = asset.name || `${project.title} screenshot ${index + 1}`;
         image.loading = 'eager';
-        const imageUrl = URL.createObjectURL(asset.blob);
         image.addEventListener('load', () => {
           screenshotHeading.hidden = false;
           screenshotGallery.hidden = false;
         }, { once: true });
         image.addEventListener('error', () => {
           image.remove();
-          URL.revokeObjectURL(imageUrl);
+          window.PortfolioStore.revokeAssetUrl(imageUrl);
           publicImageUrls = publicImageUrls.filter((url) => url !== imageUrl);
           console.error('A saved project screenshot could not be displayed.', project.id, assetId);
         }, { once: true });
         image.src = imageUrl;
-        publicImageUrls.push(imageUrl);
+        if (imageUrl.startsWith('blob:')) publicImageUrls.push(imageUrl);
         screenshotGallery.append(image);
       }).catch((error) => {
         console.error('A local project screenshot could not be loaded.', error);
@@ -1512,6 +1517,14 @@
             img.src = objectUrl;
           });
         }
+      } else if (asset && typeof asset.url === 'string' && /^https?:\/\//i.test(asset.url)) {
+        source = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = asset.url;
+        });
       }
       if (token !== faviconRenderToken) return;
       const c32 = drawCircularFaviconCanvas(source, 32, 'KN');
@@ -1536,8 +1549,8 @@
   }
 
   function setProfileImage(url) {
-    if (profileImageUrl) URL.revokeObjectURL(profileImageUrl);
-    profileImageUrl = typeof url === 'string' && url.startsWith('blob:') ? url : '';
+    if (profileImageUrl && profileImageUrl.startsWith('blob:')) URL.revokeObjectURL(profileImageUrl);
+    profileImageUrl = typeof url === 'string' && /^(blob:|https?:)/i.test(url) ? url : '';
     if (!url) {
       profilePhoto.hidden = true;
       profilePhoto.removeAttribute('src');
@@ -1560,8 +1573,8 @@
   }
 
   function setContactImage(url) {
-    if (contactImageUrl) URL.revokeObjectURL(contactImageUrl);
-    contactImageUrl = typeof url === 'string' && url.startsWith('blob:') ? url : '';
+    if (contactImageUrl && contactImageUrl.startsWith('blob:')) URL.revokeObjectURL(contactImageUrl);
+    contactImageUrl = typeof url === 'string' && /^(blob:|https?:)/i.test(url) ? url : '';
     if (!contactProfilePhoto || !contactProfilePlaceholder) return;
     const container = contactProfilePhoto.closest('.contact-profile-image');
     if (!url) {
@@ -2090,13 +2103,9 @@
       await renderDynamicSections(sections, sectionEntries);
       applySettings(settings);
       await renderResume(resume);
-      setProfileImage(profileAsset && profileAsset.blob instanceof Blob
-        ? URL.createObjectURL(profileAsset.blob)
-        : '');
+      setProfileImage(window.PortfolioStore.resolveAssetUrl(profileAsset));
       updateFaviconFromAsset(profileAsset);
-      setContactImage(contactAsset && contactAsset.blob instanceof Blob
-        ? URL.createObjectURL(contactAsset.blob)
-        : '');
+      setContactImage(window.PortfolioStore.resolveAssetUrl(contactAsset));
     } catch (error) {
       console.error('Local portfolio data could not be loaded; showing the checked-in defaults.', error);
       setProjects(fallbackProjects);

@@ -357,11 +357,12 @@
     const imageAssetId = entry.coverAssetId || entry.imageAssetId || entry.thumbnailAssetId;
     if (imageAssetId) {
       const imageAsset = await PortfolioStore.getAsset(imageAssetId);
-      if (imageAsset && imageAsset.blob && imageTypes.has(imageAsset.type)) {
+      const imageUrl = PortfolioStore.resolveAssetUrl(imageAsset);
+      if (imageAsset && imageUrl && imageTypes.has(imageAsset.type)) {
         const image = element('img', 'research-preview-image');
         image.alt = `Cover for ${entry.title}`;
-        image.src = URL.createObjectURL(imageAsset.blob);
-        previewUrls.push(image.src);
+        image.src = imageUrl;
+        if (imageUrl.startsWith('blob:')) previewUrls.push(imageUrl);
         content.append(image);
       }
     }
@@ -380,27 +381,28 @@
       .forEach((item) => appendExternalLink(links, item.label, item.url));
     if (entry.pdfAssetId) {
       const pdf = await PortfolioStore.getAsset(entry.pdfAssetId);
-      if (pdf && pdf.blob && pdf.type === PDF_TYPE) {
+      const pdfUrl = PortfolioStore.resolveAssetUrl(pdf);
+      if (pdf && pdfUrl && pdf.type === PDF_TYPE) {
         const link = element('a', 'button button-secondary', 'Download paper PDF');
-        link.href = URL.createObjectURL(pdf.blob);
+        link.href = pdfUrl;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        previewUrls.push(link.href);
+        if (pdfUrl.startsWith('blob:')) previewUrls.push(pdfUrl);
         links.append(link);
         const frame = element('iframe', 'research-preview-pdf');
         frame.title = `PDF preview for ${entry.title}`;
         frame.src = link.href;
-        previewUrls.push(frame.src);
         content.append(frame);
       }
     }
     for (const assetId of entry.supplementaryAssetIds || []) {
       const asset = await PortfolioStore.getAsset(assetId);
-      if (!asset || !asset.blob || asset.type !== PDF_TYPE) continue;
+      const suppUrl = PortfolioStore.resolveAssetUrl(asset);
+      if (!asset || !suppUrl || asset.type !== PDF_TYPE) continue;
       const link = element('a', 'button button-secondary', `Supplementary: ${asset.name || 'PDF file'}`);
-      link.href = URL.createObjectURL(asset.blob);
+      link.href = suppUrl;
       link.download = asset.name || 'supplementary.pdf';
-      previewUrls.push(link.href);
+      if (suppUrl.startsWith('blob:')) previewUrls.push(suppUrl);
       links.append(link);
     }
     if (links.childElementCount) content.append(links);
