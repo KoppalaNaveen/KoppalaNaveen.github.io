@@ -1568,9 +1568,20 @@
       contactProfilePhoto.hidden = true;
       contactProfilePhoto.removeAttribute('src');
       contactProfilePlaceholder.hidden = false;
-      if (container) container.classList.remove('has-contact-image');
+      if (container) {
+        container.classList.remove('has-contact-image');
+        container.style.removeProperty('--contact-photo-aspect');
+      }
       return;
     }
+    contactProfilePhoto.onload = () => {
+      if (container && contactProfilePhoto.naturalWidth > 0 && contactProfilePhoto.naturalHeight > 0) {
+        container.style.setProperty(
+          '--contact-photo-aspect',
+          `${contactProfilePhoto.naturalWidth} / ${contactProfilePhoto.naturalHeight}`
+        );
+      }
+    };
     contactProfilePhoto.src = url;
     contactProfilePhoto.hidden = false;
     contactProfilePlaceholder.hidden = true;
@@ -1828,9 +1839,9 @@
     const desktopPhotoSize = clampPhotoSize(settings.heroPhotoSizeDesktop, 100, 400, defaults.heroPhotoSizeDesktop || 176);
     const mobilePhotoSize = clampPhotoSize(settings.heroPhotoSizeMobile, 80, 350, defaults.heroPhotoSizeMobile || 138);
     const contactWidthDesktop = clampPhotoSize(settings.contactPhotoWidthDesktop, 160, 420, defaults.contactPhotoWidthDesktop || 360);
-    const contactHeightDesktop = clampPhotoSize(settings.contactPhotoHeightDesktop, 140, 360, defaults.contactPhotoHeightDesktop || 240);
+    const contactHeightDesktop = clampPhotoSize(settings.contactPhotoHeightDesktop, 140, 480, defaults.contactPhotoHeightDesktop || 440);
     const contactWidthMobile = clampPhotoSize(settings.contactPhotoWidthMobile, 140, 360, defaults.contactPhotoWidthMobile || 300);
-    const contactHeightMobile = clampPhotoSize(settings.contactPhotoHeightMobile, 140, 320, defaults.contactPhotoHeightMobile || 200);
+    const contactHeightMobile = clampPhotoSize(settings.contactPhotoHeightMobile, 140, 420, defaults.contactPhotoHeightMobile || 380);
     const contactPosXDesktop = clampPhotoSize(settings.contactPhotoPosXDesktop, 0, 100, defaults.contactPhotoPosXDesktop ?? 50);
     const contactPosYDesktop = clampPhotoSize(settings.contactPhotoPosYDesktop, 0, 100, defaults.contactPhotoPosYDesktop ?? 50);
     const contactPosXMobile = clampPhotoSize(settings.contactPhotoPosXMobile, 0, 100, defaults.contactPhotoPosXMobile ?? 50);

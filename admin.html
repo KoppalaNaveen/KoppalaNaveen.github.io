@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=research-management-1" />
-  <link rel="stylesheet" href="admin.css?v=contact-uncropped-1" />
+  <link rel="stylesheet" href="admin.css?v=contact-aspect-fix-1" />
   <link rel="stylesheet" href="image-cropper.css?v=cropper-1" />
 </head>
 <body class="admin-page">
@@ -569,14 +569,14 @@
                     </div>
                     <input class="hero-photo-range" id="contactPhotoWidthDesktopInput" type="range" min="160" max="420" step="5" value="360" />
                     <div class="hero-photo-slider-label-row">
-                      <label for="contactPhotoHeightDesktopInput">Desktop image height</label>
-                      <output class="hero-photo-size-value" id="contactPhotoHeightDesktopValue" for="contactPhotoHeightDesktopInput">240px</output>
+                      <label for="contactPhotoHeightDesktopInput">Desktop max image height</label>
+                      <output class="hero-photo-size-value" id="contactPhotoHeightDesktopValue" for="contactPhotoHeightDesktopInput">440px</output>
                     </div>
-                    <input class="hero-photo-range" id="contactPhotoHeightDesktopInput" type="range" min="140" max="360" step="5" value="240" />
+                    <input class="hero-photo-range" id="contactPhotoHeightDesktopInput" type="range" min="140" max="480" step="5" value="440" />
                     <div class="hero-photo-range-scale" aria-hidden="true">
                       <span>Min: 160×140</span>
-                      <span>Default: 360×240</span>
-                      <span>Max: 420×360</span>
+                      <span>Default: 360×440</span>
+                      <span>Max: 420×480</span>
                     </div>
                   </div>
                   <div class="hero-photo-slider-group">
@@ -586,14 +586,14 @@
                     </div>
                     <input class="hero-photo-range" id="contactPhotoWidthMobileInput" type="range" min="140" max="360" step="5" value="300" />
                     <div class="hero-photo-slider-label-row">
-                      <label for="contactPhotoHeightMobileInput">Mobile image height</label>
-                      <output class="hero-photo-size-value" id="contactPhotoHeightMobileValue" for="contactPhotoHeightMobileInput">200px</output>
+                      <label for="contactPhotoHeightMobileInput">Mobile max image height</label>
+                      <output class="hero-photo-size-value" id="contactPhotoHeightMobileValue" for="contactPhotoHeightMobileInput">380px</output>
                     </div>
-                    <input class="hero-photo-range" id="contactPhotoHeightMobileInput" type="range" min="140" max="320" step="5" value="200" />
+                    <input class="hero-photo-range" id="contactPhotoHeightMobileInput" type="range" min="140" max="420" step="5" value="380" />
                     <div class="hero-photo-range-scale" aria-hidden="true">
                       <span>Min: 140×140</span>
-                      <span>Default: 300×200</span>
-                      <span>Max: 360×320</span>
+                      <span>Default: 300×380</span>
+                      <span>Max: 360×420</span>
                     </div>
                   </div>
                   <div class="hero-photo-size-actions">
@@ -696,7 +696,7 @@
                       <button class="button button-secondary hero-preview-mode-btn" id="contactPhotoModeMobileBtn" data-contact-preview-mode="mobile" type="button" aria-pressed="false">Mobile</button>
                     </div>
                   </div>
-                  <div class="contact-photo-preview-stage" id="contactPhotoSizeLiveStage" data-preview-mode="desktop" style="--preview-contact-width: 360px; --preview-contact-height: 240px; --preview-contact-pos-x: 50%; --preview-contact-pos-y: 50%; --preview-contact-pos-x-ratio: 0.5;">
+                  <div class="contact-photo-preview-stage" id="contactPhotoSizeLiveStage" data-preview-mode="desktop" style="--preview-contact-width: 360px; --preview-contact-height: 440px; --preview-contact-pos-x: 50%; --preview-contact-pos-y: 50%; --preview-contact-pos-x-ratio: 0.5;">
                     <div class="contact-preview-card" id="contactPhotoPreviewCard">
                       <div class="contact-photo-preview-frame" id="contactPhotoSizePreviewFrame">
                         <img id="contactPhotoSizePreviewImg" alt="Live Contact section image preview" hidden />
@@ -710,7 +710,7 @@
                     </div>
                   </div>
                   <div class="hero-photo-preview-meta">
-                    <span class="hero-photo-preview-badge" id="contactPhotoSizePreviewLabel">Desktop: 360px × 240px · Pos 50% 50%</span>
+                    <span class="hero-photo-preview-badge" id="contactPhotoSizePreviewLabel">Desktop: 360px × 440px · Pos 50% 50%</span>
                     <span class="hero-photo-preview-note">Matches public Contact card</span>
                   </div>
                 </div>
@@ -1041,12 +1041,12 @@
     <button id="viewProfilePhotoButton" type="button" hidden>View profile photo</button>
   </div>
 
-  <script src="portfolio-defaults.js?v=footer-favicon-social-1"></script>
+  <script src="portfolio-defaults.js?v=contact-aspect-fix-1"></script>
   <script src="portfolio-store.js?v=footer-favicon-social-1"></script>
   <script src="portfolio-research.js?v=research-management-1"></script>
   <script src="portfolio-backup.js?v=footer-favicon-social-1"></script>
   <script src="image-cropper.js?v=cropper-1"></script>
-  <script src="admin-auth.js?v=footer-favicon-social-1"></script>
+  <script src="admin-auth.js?v=contact-aspect-fix-1"></script>
   <script src="admin-ui.js?v=admin-redesign-2"></script>
 </body>
 </html>
