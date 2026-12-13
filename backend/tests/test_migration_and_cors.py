@@ -2,6 +2,9 @@ import base64
 
 from fastapi.testclient import TestClient
 
+from app.config import Settings
+from app.database import get_db
+from app.main import create_app
 from app.models.auth import AdminUser
 
 PNG_BYTES = (
@@ -217,3 +220,24 @@ def test_cors_and_health_endpoint(client: TestClient) -> None:
     )
     assert evil_res.status_code == 200
     assert evil_res.headers.get("access-control-allow-origin") is None
+
+
+def test_docs_and_openapi_enabled_in_development_and_disabled_in_production(
+    client: TestClient,
+    db_session,
+    test_settings: Settings,
+) -> None:
+    # Development mode (default test_settings) exposes /docs, /redoc, and /openapi.json
+    assert client.get("/docs").status_code == 200
+    assert client.get("/redoc").status_code == 200
+    assert client.get("/openapi.json").status_code == 200
+
+    # Production mode disables /docs, /redoc, and /openapi.json while keeping /health active
+    prod_settings = test_settings.model_copy(update={"environment": "production"})
+    prod_app = create_app(prod_settings)
+    prod_app.dependency_overrides[get_db] = lambda: db_session
+    with TestClient(prod_app) as prod_client:
+        assert prod_client.get("/docs").status_code == 404
+        assert prod_client.get("/redoc").status_code == 404
+        assert prod_client.get("/openapi.json").status_code == 404
+        assert prod_client.get("/health").status_code == 200
