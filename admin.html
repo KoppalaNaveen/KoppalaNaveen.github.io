@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#f5f7fb" />
+  <title>Local Portfolio Manager | Koppala Naveen</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=research-management-1" />
+  <link rel="stylesheet" href="admin.css?v=footer-favicon-social-1" />
+  <link rel="stylesheet" href="image-cropper.css?v=cropper-1" />
+</head>
+<body class="admin-page">
+  <main class="admin-shell">
+    <header class="admin-topbar">
+      <a class="brand admin-brand" href="index.html" aria-label="Return to public portfolio">
+        <span class="brand-mark" aria-hidden="true">KN</span>
+        <span class="brand-text">
+          <span class="brand-name">Koppala Naveen<span class="brand-dot">.</span></span>
+          <span class="brand-sub">Portfolio Console</span>
+        </span>
+      </a>
+      <div class="admin-topbar-actions">
+        <span class="admin-origin-pill" title="Browser-local IndexedDB origin">
+          <span class="origin-dot" aria-hidden="true"></span>
+          <span>IndexedDB · Local Origin</span>
+        </span>
+        <a class="button button-secondary admin-topbar-link" href="index.html">Public Portfolio ↗</a>
+      </div>
+    </header>
+
+    <section class="admin-card" aria-labelledby="adminTitle">
+      <div class="admin-card-header">
+        <div class="admin-card-badge" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        </div>
+        <div class="admin-card-heading-copy">
+          <p class="eyebrow">BROWSER-LOCAL WORKSPACE</p>
+          <h1 id="adminTitle">Portfolio manager</h1>
+          <p class="admin-intro">Portfolio data is stored in this browser using IndexedDB. This local passphrase is only a casual access gate: it is not secure authentication and cannot protect a publicly hosted website or data from someone with browser access.</p>
+        </div>
+      </div>
+
+      <section id="adminSetup" class="admin-auth-panel" hidden aria-labelledby="adminSetupTitle">
+        <h2 id="adminSetupTitle">Create a local passphrase</h2>
+        <p class="admin-intro">Choose a unique passphrase to enable the local dashboard on this browser.</p>
+        <form id="adminSetupForm" novalidate>
+          <label for="setupPassword">Passphrase (12 characters minimum)</label>
+          <input id="setupPassword" name="password" type="password" autocomplete="new-password" minlength="12" required />
+          <label for="setupPasswordConfirm">Confirm passphrase</label>
+          <input id="setupPasswordConfirm" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" required />
+          <button class="button button-primary admin-login-button" type="submit">Set local passphrase</button>
+        </form>
+      </section>
+
+      <section id="adminLogin" class="admin-auth-panel" hidden aria-labelledby="adminLoginTitle">
+        <h2 id="adminLoginTitle">Local sign in</h2>
+        <form id="adminLoginForm" novalidate>
+          <label for="adminPassword">Passphrase</label>
+          <input id="adminPassword" name="password" type="password" autocomplete="current-password" required />
+          <button class="button button-primary admin-login-button" id="adminLoginButton" type="submit">Unlock dashboard</button>
+        </form>
+      </section>
+
+      <div class="admin-session-bar">
+        <p class="admin-status" id="adminStatus" role="status" aria-live="polite"></p>
+      </div>
+
+      <section id="adminDashboard" class="local-dashboard" hidden aria-labelledby="dashboardTitle">
+        <div class="local-dashboard-grid">
+          <div class="local-dashboard-main">
+            <div class="local-dashboard-heading">
+              <div>
+                <p class="eyebrow">LOCAL DASHBOARD</p>
+                <h2 id="dashboardTitle">Manage your portfolio</h2>
+              </div>
+              <button class="button button-secondary admin-logout-btn" id="adminLogoutButton" type="button">Log out</button>
+            </div>
+            <div class="local-warning" role="note">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <span>Changes affect only this browser and origin. They do not synchronize to other devices or update a hosted public site. Do not rely on this page as a security boundary.</span>
+            </div>
+            <div class="dashboard-shortcuts">
+              <button class="button button-primary" id="openManagementButton" type="button">Open management tools →</button>
+              <a class="button button-secondary" href="index.html">View public portfolio</a>
+            </div>
+          </div>
+          <aside class="local-dashboard-aside" aria-label="Workspace scope">
+            <h3>Workspace Capabilities</h3>
+            <ul>
+              <li>Projects, case studies &amp; media assets</li>
+              <li>Sections, visibility &amp; reversible archives</li>
+              <li>Research papers, Resume PDF &amp; Profile</li>
+              <li>Full JSON / ZIP backup &amp; restore</li>
+            </ul>
+          </aside>
+        </div>
+      </section>
+
+      <p class="admin-footnote"><a href="index.html">← Return to the public portfolio</a></p>
+    </section>
+  </main>
+
+  <dialog class="management-dialog" id="managementDialog" aria-labelledby="managementTitle">
+    <div class="management-shell" id="managementShell">
+      <header class="management-header">
+        <div class="management-header-left">
+          <button class="icon-button admin-mobile-menu-btn" id="adminMobileMenuToggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="managementSidebar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <button class="icon-button admin-sidebar-toggle-btn" id="adminSidebarToggle" type="button" aria-label="Collapse sidebar" aria-pressed="false" title="Toggle sidebar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          </button>
+          <div class="management-title-group">
+            <div class="management-breadcrumb">
+              <span class="eyebrow">PORTFOLIO MANAGEMENT</span>
+              <span class="breadcrumb-sep" aria-hidden="true">/</span>
+              <span class="breadcrumb-current" id="adminCurrentSectionTitle">Overview</span>
+            </div>
+            <h2 id="managementTitle">Portfolio Console</h2>
+          </div>
+        </div>
+        <div class="management-header-actions">
+          <span class="header-session-badge" title="Active browser-local session">
+            <span class="origin-dot" aria-hidden="true"></span>
+            <span>Local session</span>
+          </span>
+          <a class="button button-secondary header-site-link" href="index.html">View site ↗</a>
+          <button class="button button-secondary" id="adminDialogLogoutButton" type="button">Log out</button>
+          <button class="dialog-close" id="closeManagementButton" type="button" aria-label="Close management tools">×</button>
+        </div>
+      </header>
+
+      <div class="management-layout">
+        <div class="admin-sidebar-backdrop" id="adminSidebarBackdrop" hidden></div>
+        <nav class="management-tabs" id="managementSidebar" role="tablist" aria-label="Portfolio management sections">
+          <div class="sidebar-group">
+            <span class="sidebar-group-label">Workspace</span>
+            <button type="button" role="tab" id="tab-overview" data-management-tab="overviewPanel" aria-controls="overviewPanel" aria-selected="true" tabindex="0" title="Overview">
+              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+              <span class="nav-label">Overview</span>
+            </button>
+          </div>
+          <div class="sidebar-group">
+            <span class="sidebar-group-label">Content</span>
+            <button type="button" role="tab" id="tab-projects" data-management-tab="projectsPanel" aria-controls="projectsPanel" aria-selected="false" tabindex="-1" title="Projects">
+              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span class="nav-label">Projects</span>
+            </button>
+            <button type="button" role="tab" id="tab-learning" data-management-tab="learningPanel" aria-controls="learningPanel" aria-selected="false" tabindex="-1" title="Learning">
+              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              <span class="nav-label">Learning</span>
+            </button>
+            <button type="button" role="tab" id="tab-sections" data-management-tab="sectionsPanel" aria-controls="sectionsPanel" aria-selected="false" tabindex="-1" title="Sections">
+              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+              <span class="nav-label">Sections</span>
+            </button>
+            <button type="button" role="tab" id="tab-research" data-management-tab="researchPanel" aria-controls="researchPanel" aria-selected="false" tabindex="-1" title="Research & Publications">
+              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              <span class="nav-label">Research &amp; Publications</span>
+            </button>
+          </div>
+          <div class="sidebar-group">
+            <span class="sidebar-group-label">System</span>
+            <button type="button" role="tab" id="tab-resume" data-management-tab="resumePanel" aria-controls="resumePanel" aria-selected="false" tabindex="-1" title="Resume Management">
+              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
+              <span class="nav-label">Resume Management</span>
+            </button>
+            <button type="button" role="tab" id="tab-profile" data-management-tab="profilePanel" aria-controls="profilePanel" aria-selected="false" tabindex="-1" title="Profile">
+              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              <span class="nav-label">Profile</span>
+            </button>
+            <button type="button" role="tab" id="tab-backup" data-management-tab="backupPanel" aria-controls="backupPanel" aria-selected="false" tabindex="-1" title="Backup & Restore">
+              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+              <span class="nav-label">Backup &amp; Restore</span>
+            </button>
+          </div>
+        </nav>
+
+        <div class="management-panels">
+          <section class="management-panel" id="overviewPanel" role="tabpanel" aria-labelledby="tab-overview">
+            <div class="management-panel-heading">
+              <div>
+                <p class="eyebrow">LOCAL ONLY</p>
+                <h3>Portfolio data overview</h3>
+              </div>
+              <div class="overview-quick-actions">
+                <button class="button button-secondary" type="button" data-quick-tab="tab-projects">Manage Projects →</button>
+                <button class="button button-secondary" type="button" data-quick-tab="tab-sections">Portfolio Sections →</button>
+              </div>
+            </div>
+            <p class="management-help">Counts below are read from this browser's existing IndexedDB records. Built-in defaults and static public markup are identified separately; they are not duplicated as custom sections.</p>
+            <div id="overviewMetrics" class="overview-metrics" aria-live="polite"></div>
+            <p id="overviewStatus" class="overview-status" role="status" aria-live="polite">Loading IndexedDB summary…</p>
+            <section class="overview-source-map" aria-labelledby="overviewSourceMapTitle">
+              <h4 id="overviewSourceMapTitle">Where portfolio content is managed</h4>
+              <div class="overview-source-grid">
+                <article><h5>Hero, About, Contact and social links</h5><p>Use Profile, or select the matching section from Portfolio Sections. Saved overrides live in <code>settings</code>; otherwise the built-in defaults are shown.</p></article>
+                <article><h5>Projects and Learning</h5><p>Projects and learning entries use their respective management tabs and IndexedDB stores.</p></article>
+                <article><h5>Research and Academic Profiles</h5><p>Research sections and papers use <code>sections</code> and <code>sectionEntries</code>; academic profile URLs are part of saved profile settings.</p></article>
+                <article><h5>Resume and managed files</h5><p>Resume metadata is stored separately from its PDF asset. Images and PDFs are stored in <code>assets</code>.</p></article>
+                <article><h5>Services, Skills, Experience, Education and Footer</h5><p>Select each built-in section from Portfolio Sections. Editable values use the existing <code>settings</code> record and built-in defaults.</p></article>
+                <article><h5>Custom sections</h5><p>Portfolio Sections lists built-in content separately from actual records in <code>sections</code> and <code>sectionEntries</code>.</p></article>
+                <article><h5>Contact form</h5><p>Public contact links are in Profile settings. EmailJS remains in the public contact script and is not stored in IndexedDB.</p></article>
+              </div>
+            </section>
+            <div class="local-warning">The public site on another visitor's device cannot read data stored in your browser. Export and deploy data separately if you later choose a publishing workflow.</div>
+          </section>
+
+          <section class="management-panel" id="projectsPanel" role="tabpanel" aria-labelledby="tab-projects" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">PROJECT CRUD</p><h3>Projects</h3></div><button class="button button-primary" id="addProjectButton" type="button">+ Add project</button></div>
+            <p class="management-help">Only published projects appear on this browser's public page. ThreatShield is retained as a draft and is not published.</p>
+            <div id="managedProjects" class="management-record-list"></div>
+            <div class="public-preview" aria-label="Published project preview">
+              <p class="eyebrow">PUBLISHED PREVIEW</p><p class="projects-load-status" id="projectsLoadStatus" role="status" hidden></p>
+              <div id="projectsGrid" class="projects-grid"></div>
+            </div>
+          </section>
+
+          <section class="management-panel" id="learningPanel" role="tabpanel" aria-labelledby="tab-learning" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">LEARNING THROUGH PRACTICE</p><h3>Learning entries</h3></div><button class="button button-primary" id="addLearningButton" type="button">+ Add entry</button></div>
+            <p class="management-help">Learning content is local to this browser. Published entries appear on the public page on this same origin.</p>
+            <div class="learning-controls">
+              <label>Search<input id="learningSearch" type="search" placeholder="Search topic or technology..." /></label>
+              <label>Category<select id="learningCategoryFilter"><option value="">All categories</option></select></label>
+              <label>Status<select id="learningStatusFilter"><option value="">All statuses</option><option>Started</option><option>In Progress</option><option>Practiced</option><option>Completed</option></select></label>
+              <label>Sort<select id="learningSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
+            </div>
+            <div id="learningEntries" class="learning-grid"></div><p id="learningEmpty" class="learning-empty">No learning entries have been published yet.</p>
+            <h4 class="admin-subsection-title">Manage entries</h4><div id="managedLearning" class="management-record-list"></div>
+          </section>
+
+          <section class="management-panel section-editor-panel" id="skillsPanel" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">SKILLS &amp; TOOLKIT</p><h3>Manage skill groups</h3></div><button class="button button-primary" id="addSkillGroupButton" type="button">+ Add skill group</button></div>
+            <p class="management-help">Edit and reorder groups and skills. Existing built-in skill groups remain available as defaults until you save changes.</p>
+            <div class="content-heading-fields">
+              <label>Heading lead<input id="skillsHeadingPrimary" maxlength="100" /></label>
+              <label>Heading accent<input id="skillsHeadingAccent" maxlength="100" /></label>
+              <label class="section-entry-full">Section introduction<textarea id="skillsSubtitle" rows="2" maxlength="500"></textarea></label>
+            </div>
+            <div id="skillGroupsList" class="skill-groups-admin"></div>
+            <p id="skillsAdminStatus" class="content-admin-status" role="status" aria-live="polite"></p>
+            <div class="editor-actions"><button class="button button-primary" id="saveSkillsButton" type="button">Save Skills / Toolkit</button><button class="button button-secondary" id="cancelSkillsButton" type="button">Reset unsaved heading edits</button></div>
+          </section>
+
+          <section class="management-panel section-editor-panel" id="servicesPanel" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">FREELANCING SERVICES</p><h3>Manage service cards</h3></div><button class="button button-primary" id="addServiceButton" type="button">+ Add service</button></div>
+            <p class="management-help">Services are stored with portfolio settings. Unpublished services are omitted from the public page.</p>
+            <form id="servicesHeadingForm" class="content-heading-form">
+              <label>Heading lead<input name="headingPrimary" maxlength="100" /></label>
+              <label>Heading accent<input name="headingAccent" maxlength="100" /></label>
+              <label class="section-entry-full">Section introduction<textarea name="subtitle" rows="2" maxlength="500"></textarea></label>
+              <label>Contact CTA label<input name="ctaLabel" maxlength="100" /></label>
+              <label>Contact CTA destination<select name="ctaHref"><option value="#contact">Contact</option><option value="#projects">Projects</option><option value="#services">Services</option></select></label>
+              <div class="editor-actions"><button class="button button-secondary" type="submit">Save section heading</button><button class="button button-secondary" id="cancelServicesHeadingButton" type="button">Cancel unsaved edits</button></div>
+              <p id="servicesHeadingStatus" class="content-admin-status" role="status" aria-live="polite"></p>
+            </form>
+            <p id="servicesCount" class="content-admin-count" role="status"></p>
+            <div id="managedServices" class="management-record-list"></div>
+            <p id="servicesEmpty" class="management-empty" hidden>No services are configured yet.</p>
+          </section>
+
+          <section class="management-panel section-editor-panel" id="experiencePanel" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">EXPERIENCE</p><h3>Manage experience records</h3></div><button class="button button-primary" id="addExperienceButton" type="button">+ Add experience</button></div>
+            <p class="management-help">The existing internship record is retained as a built-in default. Records are stored with portfolio settings.</p>
+            <form id="experienceHeadingForm" class="content-heading-form">
+              <label>Heading lead<input name="headingPrimary" maxlength="100" /></label>
+              <label>Heading accent<input name="headingAccent" maxlength="100" /></label>
+              <label class="section-entry-full">Section introduction<textarea name="subtitle" rows="2" maxlength="500"></textarea></label>
+              <div class="editor-actions"><button class="button button-secondary" type="submit">Save section heading</button><button class="button button-secondary" id="cancelExperienceHeadingButton" type="button">Cancel unsaved edits</button></div>
+              <p id="experienceHeadingStatus" class="content-admin-status" role="status" aria-live="polite"></p>
+            </form>
+            <p id="experienceCount" class="content-admin-count" role="status"></p>
+            <div id="managedExperience" class="management-record-list"></div>
+            <p id="experienceEmpty" class="management-empty" hidden>No experience records are configured yet.</p>
+          </section>
+
+          <section class="management-panel section-editor-panel" id="educationPanel" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">EDUCATION</p><h3>Manage education records</h3></div><button class="button button-primary" id="addEducationButton" type="button">+ Add education</button></div>
+            <p class="management-help">The existing education entries are retained as built-in defaults. Records are stored with portfolio settings.</p>
+            <form id="educationHeadingForm" class="content-heading-form">
+              <label>Heading lead<input name="headingPrimary" maxlength="100" /></label>
+              <label>Heading accent<input name="headingAccent" maxlength="100" /></label>
+              <div class="editor-actions"><button class="button button-secondary" type="submit">Save section heading</button><button class="button button-secondary" id="cancelEducationHeadingButton" type="button">Cancel unsaved edits</button></div>
+              <p id="educationHeadingStatus" class="content-admin-status" role="status" aria-live="polite"></p>
+            </form>
+            <p id="educationCount" class="content-admin-count" role="status"></p>
+            <div id="managedEducation" class="management-record-list"></div>
+            <p id="educationEmpty" class="management-empty" hidden>No education records are configured yet.</p>
+          </section>
+
+          <section class="management-panel" id="sectionsPanel" role="tabpanel" aria-labelledby="tab-sections" hidden>
+            <section id="portfolioSectionsIndex" aria-labelledby="portfolioSectionsTitle">
+              <div class="management-panel-heading"><div><p class="eyebrow">DYNAMIC CONTENT</p><h3 id="portfolioSectionsTitle">Portfolio Sections</h3></div><div class="section-manager-actions"><button class="button button-secondary" id="deleteSectionButton" type="button">Archive Section…</button><button class="button button-primary" id="addSectionButton" type="button">+ Add New Section</button></div></div>
+              <p class="management-help">Select a portfolio section to view its current content and open the existing editor. Built-in sections and custom sections remain separate in storage.</p>
+              <div id="sectionViewFilters" class="section-view-filters" role="group" aria-label="Filter portfolio sections">
+                <button class="button button-secondary section-view-filter" type="button" data-section-filter="all" aria-pressed="true">All Sections <span class="section-view-filter-count" id="allSectionsCount">0</span></button>
+                <button class="button button-secondary section-view-filter" type="button" data-section-filter="visible" aria-pressed="false">Visible Sections <span class="section-view-filter-count" id="visibleSectionsCount">0</span></button>
+                <button class="button button-secondary section-view-filter" type="button" data-section-filter="invisible" aria-pressed="false">Invisible Sections <span class="section-view-filter-count" id="invisibleSectionsCount">0</span></button>
+                <button class="button button-secondary section-view-filter" type="button" data-section-filter="archived" aria-pressed="false">Archived Sections <span class="section-view-filter-count" id="archivedSectionsCount">0</span></button>
+              </div>
+              <div id="portfolioSectionCards" class="portfolio-section-cards" aria-live="polite"></div>
+              <section class="portfolio-custom-sections" aria-labelledby="customSectionsTitle">
+                <div class="management-panel-heading"><div><p class="eyebrow">USER-CREATED CONTENT</p><h4 id="customSectionsTitle">Custom Sections</h4></div></div>
+                <p id="customSectionsSummary" class="management-help">Custom sections and their entries are stored separately from built-in portfolio content.</p>
+                <div id="managedSections" class="management-record-list"></div>
+              </section>
+            </section>
+            <section id="portfolioSectionDetail" class="portfolio-section-detail" hidden aria-labelledby="portfolioSectionDetailTitle">
+              <div class="portfolio-section-detail-heading">
+                <div class="section-manager-actions">
+                  <button class="button button-secondary" id="backToPortfolioSectionsButton" type="button">← Back to Portfolio Sections</button>
+                  <button class="button button-primary" id="archivePortfolioSectionButton" type="button">Archive Section</button>
+                </div>
+                <h3 id="portfolioSectionDetailTitle"></h3>
+                <p id="portfolioSectionDetailSummary" class="management-help"></p>
+                <p id="portfolioSectionArchiveStatus" class="management-help" role="status" aria-live="polite"></p>
+              </div>
+              <div id="portfolioSectionEditorMount"></div>
+            </section>
+            <section id="dynamicCustomEditor" class="dynamic-custom-editor" hidden>
+              <div class="management-panel-heading"><div><p class="eyebrow">DYNAMIC CUSTOM SECTIONS</p><h3>Custom Sections</h3></div>
+                <div class="section-manager-actions"><button class="button button-secondary" id="backToBuiltInSectionsButton" type="button">← Back to Portfolio Sections</button></div>
+              </div>
+              <p class="management-help">Only actual records in the IndexedDB <code>sections</code> store appear here. Built-in public sections are not duplicated as custom sections. Section and entry assets are stored in this browser and included in complete backups.</p>
+              <section id="sectionContentsPanel" class="section-content-manager" hidden aria-labelledby="selectedSectionTitle">
+                <div class="management-panel-heading"><div><p class="eyebrow">SECTION CONTENT</p><h4 id="selectedSectionTitle"></h4></div>
+                  <div class="section-manager-actions"><button class="button button-secondary" id="backToSectionsButton" type="button">All custom sections</button><button class="button button-primary" id="addSectionEntryButton" type="button">+ Add content entry</button></div>
+                </div>
+                <div id="managedSectionEntries" class="management-record-list"></div>
+              </section>
+            </section>
+          </section>
+
+          <section class="management-panel" id="researchPanel" role="tabpanel" aria-labelledby="tab-research" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">ACADEMIC CONTENT</p><h3>Research &amp; Publications</h3></div>
+              <button class="button button-primary" id="addResearchPaperButton" type="button" disabled>+ Add paper</button>
+            </div>
+            <p class="management-help">Research papers use the existing Research or Publication section and section-entry records. Add only links and publication details supplied by you; the portfolio does not verify indexing status.</p>
+            <div class="research-section-controls">
+              <label for="researchSectionSelect">Research section<select id="researchSectionSelect"></select></label>
+              <button class="button button-secondary" id="createResearchSectionButton" type="button">Create Research section</button>
+              <button class="button button-secondary" id="toggleResearchSectionButton" type="button" hidden></button>
+            </div>
+            <p id="researchSectionStatus" class="research-section-status" role="status" aria-live="polite"></p>
+            <div class="research-filters">
+              <label>Search papers<input id="researchSearch" type="search" placeholder="Title, author, venue, or keyword" /></label>
+              <label>Publication status<select id="researchStatusFilter"><option value="">All statuses</option><option value="published">Published</option><option value="draft">Draft</option></select></label>
+            </div>
+            <div id="researchPapers" class="management-record-list"></div>
+            <p id="researchEmptyState" class="management-empty" hidden>No research papers match these filters.</p>
+
+            <section class="academic-profile-manager" aria-labelledby="academicProfilesAdminTitle">
+              <div class="management-panel-heading"><div><p class="eyebrow">RESEARCHER LINKS</p><h4 id="academicProfilesAdminTitle">Academic Profiles</h4></div>
+                <button class="button button-secondary" id="addAcademicProfileButton" type="button">+ Add profile link</button>
+              </div>
+              <p class="management-help">These are researcher profile URLs, separate from a paper’s individual indexing and publisher links.</p>
+              <div id="academicProfilesList" class="management-record-list"></div>
+            </section>
+          </section>
+
+          <section class="management-panel" id="resumePanel" role="tabpanel" aria-labelledby="tab-resume" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">PRIVATE FILE MANAGEMENT</p><h3>Resume Management</h3></div>
+              <button class="button button-primary" id="chooseResumeButton" type="button">Upload Resume PDF</button>
+            </div>
+            <p class="management-help">Manage the PDF saved in this browser. The public Resume links use the latest verified PDF on this same origin.</p>
+            <input id="resumeFileInput" type="file" accept="application/pdf,.pdf" class="visually-hidden" />
+            <p id="resumeManagementStatus" class="resume-management-status" role="status" aria-live="polite"></p>
+            <div id="resumeEmptyState" class="resume-empty-state">No Resume PDF is saved in this browser yet.</div>
+            <section id="currentResumeDetails" class="resume-admin-details" hidden aria-labelledby="currentResumeFilename">
+              <div class="resume-admin-heading"><div><p class="eyebrow">CURRENT RESUME</p><h4 id="currentResumeFilename"></h4></div>
+                <span id="currentResumeStatus" class="resume-status-badge"></span>
+              </div>
+              <dl class="resume-metadata">
+                <div><dt>File size</dt><dd id="currentResumeSize"></dd></div>
+                <div><dt>Upload date</dt><dd id="currentResumeUploaded"></dd></div>
+                <div><dt>Last updated</dt><dd id="currentResumeUpdated"></dd></div>
+              </dl>
+              <div class="resume-admin-actions">
+                <a class="button button-secondary" id="downloadCurrentResumeButton" href="#" download hidden>Download Current Resume</a>
+                <button class="button button-danger" id="deleteResumeButton" type="button">Delete Resume</button>
+              </div>
+              <iframe class="resume-pdf-preview" id="currentResumePreview" title="Current Resume PDF preview" hidden></iframe>
+            </section>
+            <section id="pendingResumeDetails" class="resume-pending-details" hidden aria-labelledby="pendingResumeFilename">
+              <div><p class="eyebrow">SELECTED FILE PREVIEW</p><h4 id="pendingResumeFilename"></h4></div>
+              <iframe class="resume-pdf-preview" id="pendingResumePreview" title="Selected Resume PDF preview"></iframe>
+              <div class="resume-admin-actions">
+                <button class="button button-primary" id="saveResumeButton" type="button">Save Selected Resume</button>
+                <button class="button button-secondary" id="cancelResumeButton" type="button">Cancel</button>
+              </div>
+            </section>
+          </section>
+
+          <section class="management-panel" id="profilePanel" role="tabpanel" aria-labelledby="tab-profile" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">PROFILE, ABOUT &amp; CONTACT</p><h3>Public profile</h3></div></div>
+            <p class="management-help">Update hero identity, editorial bio, contact copy, and verified social links stored in portfolio settings.</p>
+            <form id="settingsForm" class="settings-form">
+              <div class="settings-group-card">
+                <h4 id="profileHeroSettings" tabindex="-1">Hero &amp; profile</h4>
+                <div class="settings-group-grid">
+                  <label>Name<input name="name" maxlength="100" required /></label>
+                  <label>Professional title<input name="professionalTitle" maxlength="180" required /></label>
+                  <label>Hero kicker<input name="heroKicker" maxlength="100" /></label>
+                  <label>Hero eyebrow<input name="heroEyebrow" maxlength="120" /></label>
+                  <label class="settings-field-full">Hero introduction<textarea name="heroIntroduction" rows="3" maxlength="1000"></textarea></label>
+                  <label>Hero projects CTA label<input name="heroProjectsLabel" maxlength="100" /></label>
+                  <label>Hero projects CTA destination<select name="heroProjectsHref"><option value="#projects">Projects</option><option value="#services">Services</option><option value="#contact">Contact</option><option value="#about">About</option></select></label>
+                  <label>Hero contact CTA label<input name="heroContactLabel" maxlength="100" /></label>
+                  <label>Hero contact CTA destination<select name="heroContactHref"><option value="#contact">Contact</option><option value="#projects">Projects</option><option value="#services">Services</option><option value="#about">About</option></select></label>
+                  <label>Hero Resume CTA label<input name="heroResumeLabel" maxlength="100" /></label>
+                  <label>Profile caption<input name="profileCaption" maxlength="120" /></label>
+                  <label class="settings-field-full">Meta description<input name="metaDescription" maxlength="300" /></label>
+                </div>
+              </div>
+
+              <div class="settings-group-card">
+                <h4 id="profileAboutSettings" tabindex="-1">About</h4>
+                <div class="settings-group-grid">
+                  <label>Heading lead<input name="aboutHeadingPrimary" maxlength="100" /></label>
+                  <label>Heading accent<input name="aboutHeadingAccent" maxlength="100" /></label>
+                  <label class="settings-field-full">About lead<textarea name="aboutLead" rows="2" maxlength="500"></textarea></label>
+                  <label class="settings-field-full">About paragraphs<textarea name="aboutParagraphs" rows="5" placeholder="One paragraph per line"></textarea></label>
+                  <label class="settings-field-full">About tags<input name="aboutTags" placeholder="Comma-separated existing tags" /></label>
+                </div>
+              </div>
+
+              <div class="settings-group-card">
+                <h4 id="profileContactSettings" tabindex="-1">Contact &amp; social links</h4>
+                <div class="settings-group-grid">
+                  <label class="settings-field-full">Contact heading<textarea name="contactHeading" rows="2" maxlength="180"></textarea></label>
+                  <label class="settings-field-full">Contact introduction<textarea name="contactCopy" rows="3" maxlength="1000"></textarea></label>
+                  <label>GitHub URL<input name="github" type="url" placeholder="https://github.com/..." /></label>
+                  <label>LinkedIn URL<input name="linkedin" type="url" placeholder="https://linkedin.com/in/..." /></label>
+                  <label>Public contact link<input name="publicUrl" type="url" placeholder="Optional public contact URL" /></label>
+                  <label>Public contact link label<input name="publicContactLabel" maxlength="100" /></label>
+                  <div class="settings-field-full additional-social-links-block">
+                    <div class="additional-social-header">
+                      <div>
+                        <span class="additional-social-title">Additional social &amp; profile links</span>
+                        <p class="field-help">Platform icons (Instagram, X / Twitter, YouTube, Medium, Dev.to, Kaggle, LeetCode, HackerRank, Stack Overflow, Google Scholar, Scopus, ORCID, Personal Website, etc.) are detected automatically from each URL.</p>
+                      </div>
+                      <button class="button button-secondary" id="addAdditionalSocialLinkButton" type="button">+ Add social link</button>
+                    </div>
+                    <div class="additional-social-list" id="additionalSocialLinksList"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="editor-actions"><button class="button button-primary" type="submit">Save profile settings</button><button class="button button-secondary" id="cancelSettingsButton" type="button">Cancel unsaved edits</button></div>
+              <p id="settingsFormStatus" role="status" aria-live="polite"></p>
+            </form>
+
+            <div class="settings-group-card profile-photo-card">
+              <h3>Profile photo</h3>
+              <div class="profile-management">
+                <div id="managerPhotoCurrent" class="manager-photo-current"></div>
+                <div class="photo-actions">
+                  <input id="profilePhotoInput" type="file" accept="image/jpeg,image/png,image/webp" class="visually-hidden" />
+                  <button class="button button-secondary" id="uploadProfilePhotoButton" type="button">Choose photo</button>
+                  <button class="button button-secondary" id="viewSavedPhotoButton" type="button" disabled>View saved photo</button>
+                  <button class="button button-danger" id="deleteProfilePhotoButton" type="button" disabled>Delete photo</button>
+                </div>
+                <div class="photo-pending" id="profilePhotoPending" hidden>
+                  <img id="profilePhotoPreview" alt="Selected profile photo preview" />
+                  <span id="profilePhotoFileName"></span>
+                  <button class="button button-primary" id="saveProfilePhotoButton" type="button">Save photo</button>
+                  <button class="button button-secondary" id="cancelProfilePhotoButton" type="button">Cancel</button>
+                </div>
+                <p class="field-help">JPG, PNG, or WebP; maximum 12 MB before resizing.</p>
+              </div>
+            </div>
+            <div class="settings-group-card hero-photo-size-card" id="heroPhotoDisplaySettings">
+              <div class="hero-photo-size-header">
+                <div>
+                  <h3>Hero Photo Display Settings</h3>
+                  <p class="field-help">Adjust the circular Hero profile photo diameter independently on desktop and mobile without altering or re-cropping your saved image.</p>
+                </div>
+                <span class="hero-photo-size-status" id="heroPhotoSizeStatus" role="status" aria-live="polite">Saved: Desktop 176px · Mobile 138px</span>
+              </div>
+              <div class="hero-photo-size-layout">
+                <div class="hero-photo-size-controls">
+                  <div class="hero-photo-slider-group">
+                    <div class="hero-photo-slider-label-row">
+                      <label for="heroPhotoSizeDesktopInput">Desktop image size</label>
+                      <output class="hero-photo-size-value" id="heroPhotoSizeDesktopValue" for="heroPhotoSizeDesktopInput">176px</output>
+                    </div>
+                    <input class="hero-photo-range" id="heroPhotoSizeDesktopInput" type="range" min="100" max="400" step="5" value="176" />
+                    <div class="hero-photo-range-scale" aria-hidden="true">
+                      <span>100px</span>
+                      <span>Default: 176px</span>
+                      <span>400px</span>
+                    </div>
+                  </div>
+                  <div class="hero-photo-slider-group">
+                    <div class="hero-photo-slider-label-row">
+                      <label for="heroPhotoSizeMobileInput">Mobile image size</label>
+                      <output class="hero-photo-size-value" id="heroPhotoSizeMobileValue" for="heroPhotoSizeMobileInput">138px</output>
+                    </div>
+                    <input class="hero-photo-range" id="heroPhotoSizeMobileInput" type="range" min="80" max="350" step="5" value="138" />
+                    <div class="hero-photo-range-scale" aria-hidden="true">
+                      <span>80px</span>
+                      <span>Default: 138px</span>
+                      <span>350px</span>
+                    </div>
+                  </div>
+                  <div class="hero-photo-size-actions">
+                    <button class="button button-primary" id="saveHeroPhotoSizeButton" type="button">Save Settings</button>
+                    <button class="button button-secondary" id="resetHeroPhotoSizeButton" type="button">Reset to default</button>
+                  </div>
+                </div>
+                <div class="hero-photo-preview-panel">
+                  <div class="hero-photo-preview-toolbar">
+                    <span class="hero-photo-preview-title">Live Hero preview</span>
+                    <div class="hero-photo-preview-modes" role="group" aria-label="Preview viewport mode">
+                      <button class="button button-secondary hero-preview-mode-btn is-active" id="heroPhotoModeDesktopBtn" data-preview-mode="desktop" type="button" aria-pressed="true">Desktop</button>
+                      <button class="button button-secondary hero-preview-mode-btn" id="heroPhotoModeMobileBtn" data-preview-mode="mobile" type="button" aria-pressed="false">Mobile</button>
+                    </div>
+                  </div>
+                  <div class="hero-photo-preview-stage" id="heroPhotoSizeLiveStage" data-preview-mode="desktop" style="--preview-photo-size: 176px;">
+                    <span class="hero-preview-ring hero-preview-ring-outer" aria-hidden="true"></span>
+                    <span class="hero-preview-ring hero-preview-ring-inner" aria-hidden="true"></span>
+                    <div class="hero-photo-preview-core" id="heroPhotoSizePreviewCore">
+                      <img id="heroPhotoSizePreviewImg" alt="Live Hero profile photo preview" hidden />
+                      <span class="hero-photo-preview-placeholder" id="heroPhotoSizePreviewPlaceholder">KN</span>
+                    </div>
+                  </div>
+                  <div class="hero-photo-preview-meta">
+                    <span class="hero-photo-preview-badge" id="heroPhotoSizePreviewLabel">Desktop: 176px</span>
+                    <span class="hero-photo-preview-note">Circular crop preserved</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-group-card contact-photo-card" id="contactPhotoSettings">
+              <div class="hero-photo-size-header">
+                <div>
+                  <h3>Contact Section Image</h3>
+                  <p class="field-help">Upload, crop, and size an independent image for the public Contact section card. Does not affect the Hero profile photo.</p>
+                </div>
+                <span class="hero-photo-size-status" id="contactPhotoSizeStatus" role="status" aria-live="polite">Saved: Desktop 360×240 · Mobile 300×200</span>
+              </div>
+              <div class="profile-management">
+                <div id="managerContactPhotoCurrent" class="manager-photo-current contact-photo-current"></div>
+                <div class="photo-actions">
+                  <input id="contactPhotoInput" type="file" accept="image/jpeg,image/png,image/webp" class="visually-hidden" />
+                  <button class="button button-secondary" id="uploadContactPhotoButton" type="button">Upload / Replace Contact Image</button>
+                  <button class="button button-secondary" id="viewSavedContactPhotoButton" type="button" disabled>View saved image</button>
+                  <button class="button button-danger" id="deleteContactPhotoButton" type="button" disabled>Delete image</button>
+                </div>
+                <div class="photo-pending" id="contactPhotoPending" hidden>
+                  <img id="contactPhotoPreview" alt="Cropped Contact image preview" />
+                  <span id="contactPhotoFileName"></span>
+                  <button class="button button-primary" id="saveContactPhotoButton" type="button">Save Contact Image</button>
+                  <button class="button button-secondary" id="cancelContactPhotoButton" type="button">Cancel</button>
+                </div>
+                <p class="field-help">JPG, PNG, or WebP · Cropped with Original, Freeform, 1:1, 4:3, 3:2, 16:9, 3:4, or 4:5 ratios.</p>
+              </div>
+              <div class="contact-photo-divider"></div>
+              <div class="contact-photo-size-layout">
+                <div class="hero-photo-size-controls">
+                  <div class="hero-photo-slider-group">
+                    <div class="hero-photo-slider-label-row">
+                      <label for="contactPhotoWidthDesktopInput">Desktop image width</label>
+                      <output class="hero-photo-size-value" id="contactPhotoWidthDesktopValue" for="contactPhotoWidthDesktopInput">360px</output>
+                    </div>
+                    <input class="hero-photo-range" id="contactPhotoWidthDesktopInput" type="range" min="160" max="420" step="5" value="360" />
+                    <div class="hero-photo-slider-label-row">
+                      <label for="contactPhotoHeightDesktopInput">Desktop image height</label>
+                      <output class="hero-photo-size-value" id="contactPhotoHeightDesktopValue" for="contactPhotoHeightDesktopInput">240px</output>
+                    </div>
+                    <input class="hero-photo-range" id="contactPhotoHeightDesktopInput" type="range" min="140" max="360" step="5" value="240" />
+                    <div class="hero-photo-range-scale" aria-hidden="true">
+                      <span>Min: 160×140</span>
+                      <span>Default: 360×240</span>
+                      <span>Max: 420×360</span>
+                    </div>
+                  </div>
+                  <div class="hero-photo-slider-group">
+                    <div class="hero-photo-slider-label-row">
+                      <label for="contactPhotoWidthMobileInput">Mobile image width</label>
+                      <output class="hero-photo-size-value" id="contactPhotoWidthMobileValue" for="contactPhotoWidthMobileInput">300px</output>
+                    </div>
+                    <input class="hero-photo-range" id="contactPhotoWidthMobileInput" type="range" min="140" max="360" step="5" value="300" />
+                    <div class="hero-photo-slider-label-row">
+                      <label for="contactPhotoHeightMobileInput">Mobile image height</label>
+                      <output class="hero-photo-size-value" id="contactPhotoHeightMobileValue" for="contactPhotoHeightMobileInput">200px</output>
+                    </div>
+                    <input class="hero-photo-range" id="contactPhotoHeightMobileInput" type="range" min="140" max="320" step="5" value="200" />
+                    <div class="hero-photo-range-scale" aria-hidden="true">
+                      <span>Min: 140×140</span>
+                      <span>Default: 300×200</span>
+                      <span>Max: 360×320</span>
+                    </div>
+                  </div>
+                  <div class="hero-photo-size-actions">
+                    <button class="button button-primary" id="saveContactPhotoSizeButton" type="button">Save Settings</button>
+                    <button class="button button-secondary" id="resetContactPhotoSizeButton" type="button">Reset to default</button>
+                  </div>
+
+                  <div class="contact-photo-divider"></div>
+
+                  <div class="contact-photo-position-section" id="contactPhotoPositionPanel">
+                    <div class="contact-photo-pos-header">
+                      <div>
+                        <h4>Image Position &amp; Alignment</h4>
+                        <p class="field-help">Adjust focal framing inside the Contact card independently for desktop and mobile using <code>object-position</code> (0%–100%).</p>
+                      </div>
+                      <span class="hero-photo-size-status" id="contactPhotoPositionStatus" role="status" aria-live="polite">Saved: Desktop 50% 50% · Mobile 50% 50%</span>
+                    </div>
+
+                    <div class="hero-photo-slider-group">
+                      <div class="contact-pos-card-title">Desktop Image Position</div>
+                      <div class="contact-pos-axis-block">
+                        <div class="hero-photo-slider-label-row">
+                          <label for="contactPhotoPosXDesktopInput">Horizontal Position: Left ↔ Right</label>
+                          <div class="contact-pos-number-wrap">
+                            <input class="contact-pos-number" id="contactPhotoPosXDesktopNumber" type="number" min="0" max="100" step="1" value="50" aria-label="Desktop horizontal position percentage" />
+                            <span>%</span>
+                          </div>
+                        </div>
+                        <input class="hero-photo-range" id="contactPhotoPosXDesktopInput" type="range" min="0" max="100" step="1" value="50" />
+                        <div class="contact-pos-presets" role="group" aria-label="Desktop horizontal presets">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="x-desktop" data-pos-value="0">Left (0%)</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="x-desktop" data-pos-value="50">Center (50%)</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="x-desktop" data-pos-value="100">Right (100%)</button>
+                        </div>
+                      </div>
+                      <div class="contact-pos-axis-block">
+                        <div class="hero-photo-slider-label-row">
+                          <label for="contactPhotoPosYDesktopInput">Vertical Position: Top ↕ Bottom</label>
+                          <div class="contact-pos-number-wrap">
+                            <input class="contact-pos-number" id="contactPhotoPosYDesktopNumber" type="number" min="0" max="100" step="1" value="50" aria-label="Desktop vertical position percentage" />
+                            <span>%</span>
+                          </div>
+                        </div>
+                        <input class="hero-photo-range" id="contactPhotoPosYDesktopInput" type="range" min="0" max="100" step="1" value="50" />
+                        <div class="contact-pos-presets" role="group" aria-label="Desktop vertical presets">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="y-desktop" data-pos-value="0">Top (0%)</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="y-desktop" data-pos-value="50">Middle (50%)</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="y-desktop" data-pos-value="100">Bottom (100%)</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="hero-photo-slider-group">
+                      <div class="contact-pos-card-title">Mobile Image Position</div>
+                      <div class="contact-pos-axis-block">
+                        <div class="hero-photo-slider-label-row">
+                          <label for="contactPhotoPosXMobileInput">Horizontal Position: Left ↔ Right</label>
+                          <div class="contact-pos-number-wrap">
+                            <input class="contact-pos-number" id="contactPhotoPosXMobileNumber" type="number" min="0" max="100" step="1" value="50" aria-label="Mobile horizontal position percentage" />
+                            <span>%</span>
+                          </div>
+                        </div>
+                        <input class="hero-photo-range" id="contactPhotoPosXMobileInput" type="range" min="0" max="100" step="1" value="50" />
+                        <div class="contact-pos-presets" role="group" aria-label="Mobile horizontal presets">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="x-mobile" data-pos-value="0">Left (0%)</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="x-mobile" data-pos-value="50">Center (50%)</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="x-mobile" data-pos-value="100">Right (100%)</button>
+                        </div>
+                      </div>
+                      <div class="contact-pos-axis-block">
+                        <div class="hero-photo-slider-label-row">
+                          <label for="contactPhotoPosYMobileInput">Vertical Position: Top ↕ Bottom</label>
+                          <div class="contact-pos-number-wrap">
+                            <input class="contact-pos-number" id="contactPhotoPosYMobileNumber" type="number" min="0" max="100" step="1" value="50" aria-label="Mobile vertical position percentage" />
+                            <span>%</span>
+                          </div>
+                        </div>
+                        <input class="hero-photo-range" id="contactPhotoPosYMobileInput" type="range" min="0" max="100" step="1" value="50" />
+                        <div class="contact-pos-presets" role="group" aria-label="Mobile vertical presets">
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="y-mobile" data-pos-value="0">Top (0%)</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="y-mobile" data-pos-value="50">Middle (50%)</button>
+                          <button class="button button-secondary contact-pos-preset-btn" type="button" data-pos-target="y-mobile" data-pos-value="100">Bottom (100%)</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="hero-photo-size-actions">
+                      <button class="button button-primary" id="saveContactPhotoPositionButton" type="button">Save Position</button>
+                      <button class="button button-secondary" id="centerContactPhotoPositionButton" type="button">Center Image</button>
+                      <button class="button button-secondary" id="resetContactPhotoPositionButton" type="button">Reset Position</button>
+                      <button class="button button-secondary" id="cancelContactPhotoPositionButton" type="button">Cancel</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="hero-photo-preview-panel contact-photo-sticky-preview">
+                  <div class="hero-photo-preview-toolbar">
+                    <span class="hero-photo-preview-title">Live Contact card preview</span>
+                    <div class="hero-photo-preview-modes" role="group" aria-label="Contact preview viewport mode">
+                      <button class="button button-secondary hero-preview-mode-btn is-active" id="contactPhotoModeDesktopBtn" data-contact-preview-mode="desktop" type="button" aria-pressed="true">Desktop</button>
+                      <button class="button button-secondary hero-preview-mode-btn" id="contactPhotoModeMobileBtn" data-contact-preview-mode="mobile" type="button" aria-pressed="false">Mobile</button>
+                    </div>
+                  </div>
+                  <div class="contact-photo-preview-stage" id="contactPhotoSizeLiveStage" data-preview-mode="desktop" style="--preview-contact-width: 360px; --preview-contact-height: 240px; --preview-contact-pos-x: 50%; --preview-contact-pos-y: 50%; --preview-contact-pos-x-ratio: 0.5;">
+                    <div class="contact-preview-card" id="contactPhotoPreviewCard">
+                      <div class="contact-photo-preview-frame" id="contactPhotoSizePreviewFrame">
+                        <img id="contactPhotoSizePreviewImg" alt="Live Contact section image preview" hidden />
+                        <span class="contact-photo-preview-placeholder" id="contactPhotoSizePreviewPlaceholder">KN</span>
+                      </div>
+                      <div class="contact-preview-card-summary">
+                        <strong id="contactPreviewCardName">Koppala Naveen</strong>
+                        <span class="contact-preview-card-caption" id="contactPreviewCardCaption">SOFTWARE · MOBILE · LEARNING</span>
+                      </div>
+                      <div class="contact-preview-card-links" id="contactPreviewCardLinks"></div>
+                    </div>
+                  </div>
+                  <div class="hero-photo-preview-meta">
+                    <span class="hero-photo-preview-badge" id="contactPhotoSizePreviewLabel">Desktop: 360px × 240px · Pos 50% 50%</span>
+                    <span class="hero-photo-preview-note">Matches public Contact card</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <dialog class="photo-view-dialog" id="photoViewDialog"><button class="dialog-close" data-close-dialog="photoViewDialog" type="button" aria-label="Close photo">×</button><img id="fullProfilePhoto" alt="Saved profile photo" /></dialog>
+          </section>
+
+          <section class="management-panel section-editor-panel" id="footerPanel" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">FOOTER</p><h3>Footer text &amp; navigation</h3></div></div>
+            <p class="management-help">Footer social links reuse the Profile &amp; Contact URLs; this panel does not store a second copy of them.</p>
+            <form id="footerSettingsForm" class="content-heading-form">
+              <label>Copyright template<input name="copyrightTemplate" maxlength="180" required /></label>
+              <label>Back-to-top label<input name="backToTopLabel" maxlength="100" required /></label>
+              <p class="field-help">Supported placeholders: <code>{year}</code> and <code>{name}</code>.</p>
+              <h4>Footer navigation links</h4>
+              <div id="footerLinksList" class="footer-links-admin"></div>
+              <div class="editor-actions"><button class="button button-secondary" id="addFooterLinkButton" type="button">+ Add footer link</button></div>
+              <p id="footerSettingsStatus" class="content-admin-status" role="status" aria-live="polite"></p>
+              <div class="editor-actions"><button class="button button-primary" type="submit">Save footer settings</button><button class="button button-secondary" id="cancelFooterSettingsButton" type="button">Cancel changes</button></div>
+            </form>
+          </section>
+
+          <section class="management-panel" id="backupPanel" role="tabpanel" aria-labelledby="tab-backup" hidden>
+            <div class="management-panel-heading"><div><p class="eyebrow">DATA PORTABILITY</p><h3>Backup and restore</h3></div></div>
+            <p class="management-help">Download a portable JSON or ZIP backup containing records, academic profile links, settings, and managed images/PDFs. Restore replaces local records only after explicit confirmation and a safety download.</p>
+            <div class="backup-actions-grid">
+              <article class="backup-action-card">
+                <div class="backup-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </div>
+                <h4>Export JSON backup</h4>
+                <p>Downloads a complete single-file JSON snapshot with base64-encoded images and PDFs.</p>
+                <button class="button button-primary" id="exportPortfolioButton" type="button">Export JSON backup</button>
+              </article>
+              <article class="backup-action-card">
+                <div class="backup-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+                </div>
+                <h4>Download ZIP backup</h4>
+                <p>Packages portfolio JSON data and stored assets into a portable ZIP archive.</p>
+                <button class="button button-secondary" id="backupPortfolioButton" type="button">Download ZIP backup</button>
+              </article>
+              <article class="backup-action-card">
+                <div class="backup-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                </div>
+                <h4>Merge JSON records</h4>
+                <p>Adds non-duplicate project and learning entries from an older JSON export without wiping existing records.</p>
+                <button class="button button-secondary" id="importPortfolioButton" type="button">Merge JSON records</button>
+                <input id="importPortfolioFile" type="file" accept="application/json,.json" class="visually-hidden" />
+              </article>
+              <article class="backup-action-card is-caution">
+                <div class="backup-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                </div>
+                <h4>Restore backup</h4>
+                <p>Previews file contents, downloads an automatic safety backup, and replaces records only after confirmation.</p>
+                <button class="button button-danger" id="restorePortfolioButton" type="button">Restore backup</button>
+                <input id="restorePortfolioFile" type="file" accept="application/json,.json,.zip,application/zip" class="visually-hidden" />
+              </article>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="editor-dialog" id="projectEditorDialog" aria-labelledby="projectEditorTitle">
+    <form class="editor-content" id="projectForm">
+      <header class="editor-header"><h2 id="projectEditorTitle">Add Project</h2><button class="dialog-close" data-close-dialog="projectEditorDialog" type="button" aria-label="Close editor">×</button></header>
+      <div class="editor-fields">
+        <label>Project title<input name="title" maxlength="120" required /></label>
+        <label>Short description<textarea name="shortDescription" rows="2" maxlength="300" required></textarea></label>
+        <label class="section-entry-full">Full overview<textarea name="overview" rows="4" maxlength="3000" required></textarea></label>
+        <label>Project status<input name="status" maxlength="100" placeholder="Prototype, In progress, Completed..." required /></label>
+        <label>Start date<input name="startDate" type="text" /></label>
+        <label>Completion date<input name="completionDate" type="text" /></label>
+        <label>Categories<select name="categories" multiple required><option value="mobile">Mobile Development</option><option value="web">Web Development</option><option value="browser">Browser Extensions</option><option value="ai">AI &amp; Machine Learning</option><option value="research">Research Projects</option></select></label>
+        <label>Languages<input name="languages" placeholder="Python, Dart, Java" /></label>
+        <label>Frameworks<input name="frameworks" /></label>
+        <label>Libraries<input name="libraries" /></label>
+        <label>Backend<input name="backend" /></label>
+        <label>Databases<input name="databases" /></label>
+        <label>Tools<input name="tools" /></label>
+        <label>Featured<input name="featured" type="checkbox" /></label>
+        <label>Published<input name="published" type="checkbox" /></label>
+        <label>Display order<input name="displayOrder" type="number" step="1" value="0" /></label>
+        <label>GitHub URL<input name="github" type="url" /></label>
+        <label>Live demo URL<input name="demo" type="url" /></label>
+        <label>Documentation URL<input name="documentation" type="url" /></label>
+        <label>Thumbnail<input id="projectThumbnailInput" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+        <div id="projectThumbnailPreview" class="media-preview-list"></div>
+        <label>Screenshots (up to 12)<input id="projectScreenshotsInput" type="file" accept="image/jpeg,image/png,image/webp" multiple /></label>
+        <div id="projectScreenshotsPreview" class="media-preview-list"></div>
+        <details class="project-detail-fields"><summary>Project details &amp; case study fields</summary>
+          <label>Problem statement<textarea name="problemStatement"></textarea></label>
+          <label>Objective<textarea name="objective"></textarea></label>
+          <label>Role and contributions<textarea name="roleContributions"></textarea></label>
+          <label>Major features<textarea name="majorFeatures" placeholder="One feature per line"></textarea></label>
+          <label>System architecture<textarea name="systemArchitecture"></textarea></label>
+          <label>Application workflow<textarea name="applicationWorkflow"></textarea></label>
+          <label>Frontend implementation<textarea name="frontendImplementation"></textarea></label>
+          <label>Backend implementation<textarea name="backendImplementation"></textarea></label>
+          <label>Database design<textarea name="databaseDesign"></textarea></label>
+          <label>API integration<textarea name="apiIntegration"></textarea></label>
+          <label>Challenges faced<textarea name="challengesFaced"></textarea></label>
+          <label>Solutions implemented<textarea name="solutionsImplemented"></textarea></label>
+          <label>Key learnings<textarea name="keyLearnings"></textarea></label>
+          <label>Future enhancements<textarea name="futureEnhancements"></textarea></label>
+        </details>
+      </div>
+      <p id="projectFormError" class="form-error" role="alert"></p>
+      <div class="editor-actions"><button class="button button-primary" type="submit">Save project</button><button class="button button-secondary" data-close-dialog="projectEditorDialog" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="editor-dialog" id="learningEditorDialog" aria-labelledby="learningEditorTitle">
+    <form class="editor-content" id="learningForm">
+      <header class="editor-header"><h2 id="learningEditorTitle">Add Learning Entry</h2><button class="dialog-close" data-close-dialog="learningEditorDialog" type="button" aria-label="Close editor">×</button></header>
+      <div class="editor-fields">
+        <label>Topic<input name="topic" required maxlength="160" /></label>
+        <label>Category<input name="category" required maxlength="100" /></label>
+        <label>Date<input name="date" type="date" required /></label>
+        <label>Concepts<textarea name="concepts"></textarea></label>
+        <label>Exercises<textarea name="exercises"></textarea></label>
+        <label>Problems<textarea name="problems"></textarea></label>
+        <label>Technologies<input name="technologies" /></label>
+        <label>Code / repository URL<input name="codeUrl" type="url" /></label>
+        <label class="section-entry-full">Code examples<textarea name="codeExamples" rows="6"></textarea></label>
+        <label>What I learned<textarea name="whatLearned"></textarea></label>
+        <label>Challenges<textarea name="challenges"></textarea></label>
+        <label>Status<select name="status" required><option>Started</option><option>In Progress</option><option>Practiced</option><option>Completed</option></select></label>
+        <label>Display order<input name="displayOrder" type="number" step="1" value="0" /></label>
+        <label>Published<input name="published" type="checkbox" /></label>
+      </div>
+      <p id="learningFormError" class="form-error" role="alert"></p>
+      <div class="editor-actions"><button class="button button-primary" type="submit">Save entry</button><button class="button button-secondary" data-close-dialog="learningEditorDialog" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="editor-dialog" id="contentRecordDialog" aria-labelledby="contentRecordTitle">
+    <form class="editor-content" id="contentRecordForm">
+      <header class="editor-header"><h2 id="contentRecordTitle">Edit content</h2><button class="dialog-close" id="closeContentRecordButton" type="button" aria-label="Close editor">×</button></header>
+      <div class="editor-fields" id="contentRecordFields"></div>
+      <p id="contentRecordError" class="form-error" role="alert"></p>
+      <div class="editor-actions"><button class="button button-primary" type="submit">Save</button><button class="button button-secondary" id="cancelContentRecordButton" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="editor-dialog" id="sectionEditorDialog" aria-labelledby="sectionEditorTitle">
+    <form class="editor-content" id="sectionForm">
+      <header class="editor-header"><h2 id="sectionEditorTitle">Add portfolio section</h2><button class="dialog-close" data-close-dialog="sectionEditorDialog" type="button" aria-label="Close section editor">×</button></header>
+      <div class="editor-fields">
+        <label>Section title<input name="title" maxlength="120" required /></label>
+        <label>Section subtitle / description<textarea name="description" rows="3" maxlength="600"></textarea></label>
+        <label>Section type<select name="type"><option>Custom</option><option>Research</option><option>Publication</option><option>Certification</option><option>Achievement</option><option>Article</option><option>Experience</option><option>Other</option></select></label>
+        <label>Section heading (optional)<input name="heading" maxlength="160" /></label>
+        <label class="section-entry-full">Section introduction (optional)<textarea name="introduction" rows="3" maxlength="1200"></textarea></label>
+        <label>Display order<input name="displayOrder" type="number" min="0" step="1" value="0" required /></label>
+        <label>Optional icon / symbol<input name="icon" maxlength="32" placeholder="e.g. ✦" /></label>
+        <label>Optional cover image<input id="sectionCoverInput" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+        <div id="sectionCoverPreview" class="media-preview-list"></div>
+        <label>Published<input name="published" type="checkbox" /></label>
+      </div>
+      <p id="sectionFormError" class="form-error" role="alert"></p>
+      <div class="editor-actions"><button class="button button-primary" type="submit">Save section</button><button class="button button-secondary" data-close-dialog="sectionEditorDialog" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="confirmation-dialog" id="archiveSectionDialog" aria-labelledby="archiveSectionDialogTitle" aria-describedby="archiveSectionDialogDescription">
+    <div class="confirmation-content">
+      <h2 id="archiveSectionDialogTitle">Archive portfolio section?</h2>
+      <p id="archiveSectionDialogDescription"></p>
+      <div class="editor-actions">
+        <button class="button button-primary" id="confirmArchiveSectionButton" type="button">Archive Section</button>
+        <button class="button button-secondary" id="cancelArchiveSectionButton" type="button">Cancel</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="confirmation-dialog" id="deleteSectionDialog" aria-labelledby="deleteSectionDialogTitle" aria-describedby="deleteSectionDialogDescription">
+    <div class="confirmation-content">
+      <h2 id="deleteSectionDialogTitle">Delete Section</h2>
+      <p id="deleteSectionDialogDescription">Choose a section to archive. This workflow never permanently deletes section data.</p>
+      <label class="section-delete-select-label" for="deleteSectionSelect">Portfolio section
+        <select id="deleteSectionSelect" required>
+          <option value="">Select a section</option>
+        </select>
+      </label>
+      <p id="deleteSectionStatus" class="management-help" role="status" aria-live="polite">No section selected.</p>
+      <p id="deleteSectionAction" class="management-help">The selected section will be archived, not permanently erased.</p>
+      <div class="editor-actions">
+        <button class="button button-primary" id="reviewDeleteSectionButton" type="button" disabled>Review Archive</button>
+        <button class="button button-secondary" id="cancelDeleteSectionButton" type="button">Cancel</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="confirmation-dialog" id="sectionPublicationDialog" aria-labelledby="sectionPublicationDialogTitle" aria-describedby="sectionPublicationDialogDescription">
+    <div class="confirmation-content">
+      <h2 id="sectionPublicationDialogTitle">Change section visibility?</h2>
+      <p id="sectionPublicationDialogDescription"></p>
+      <div class="editor-actions">
+        <button class="button button-primary" id="confirmSectionPublicationButton" type="button">Confirm</button>
+        <button class="button button-secondary" id="cancelSectionPublicationButton" type="button">Cancel</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="editor-dialog" id="sectionEntryEditorDialog" aria-labelledby="sectionEntryEditorTitle">
+    <form class="editor-content" id="sectionEntryForm">
+      <header class="editor-header"><h2 id="sectionEntryEditorTitle">Add content entry</h2><button class="dialog-close" data-close-dialog="sectionEntryEditorDialog" type="button" aria-label="Close content editor">×</button></header>
+      <div class="editor-fields">
+        <label>Title<input name="title" maxlength="180" required /></label>
+        <label>Short description<textarea name="shortDescription" rows="2" maxlength="500"></textarea></label>
+        <label class="section-entry-full">Full description / abstract<textarea name="fullDescription" rows="5" maxlength="10000"></textarea></label>
+        <label data-entry-types="Research,Publication">Author names<input name="authors" maxlength="500" placeholder="Separate names with commas" /></label>
+        <label data-entry-types="Research,Publication,Article">Publication date<input name="publicationDate" type="date" /></label>
+        <label data-entry-types="Research,Publication,Article">Institution / publisher / conference<input name="publisher" maxlength="180" /></label>
+        <label data-entry-types="Research,Publication">Research paper URL / DOI<input name="doi" maxlength="300" placeholder="DOI or https:// URL" /></label>
+        <label data-entry-types="Certification">Issuing organization<input name="issuer" maxlength="180" /></label>
+        <label data-entry-types="Certification,Achievement,Experience">Date<input name="date" type="date" /></label>
+        <label data-entry-types="Certification">Credential URL<input name="credentialUrl" type="url" /></label>
+        <label data-entry-types="Article">Article URL<input name="articleUrl" type="url" /></label>
+        <label data-entry-types="Achievement">Supporting image<input id="sectionEntryImageInput" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+        <label data-entry-types="Research,Publication">Optional PDF<input id="sectionEntryPdfInput" type="file" accept="application/pdf,.pdf" /></label>
+        <label>Cover image / thumbnail<input id="sectionEntryCoverInput" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+        <label>Topics / tags<input name="tags" maxlength="500" placeholder="Comma-separated topics or skills" /></label>
+        <label>Additional links<textarea name="externalLinks" rows="3" placeholder="One per line: Label | https://example.com"></textarea></label>
+        <label>Custom fields<textarea name="customFields" rows="3" placeholder="One per line: Field name | value"></textarea></label>
+        <label>Display order<input name="displayOrder" type="number" min="0" step="1" value="0" required /></label>
+        <label>Published<input name="published" type="checkbox" /></label>
+        <div class="media-preview-list" id="sectionEntryAssetsPreview"></div>
+      </div>
+      <p id="sectionEntryFormError" class="form-error" role="alert"></p>
+      <div class="editor-actions"><button class="button button-primary" type="submit">Save entry</button><button class="button button-secondary" data-close-dialog="sectionEntryEditorDialog" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="detail-view-dialog section-preview-dialog" id="sectionPreviewDialog" aria-labelledby="sectionPreviewTitle">
+    <button class="dialog-close" id="closeSectionPreviewButton" type="button" aria-label="Close section preview">×</button>
+    <p class="eyebrow">SECTION PREVIEW</p><h2 id="sectionPreviewTitle"></h2>
+    <div id="sectionPreviewContents"></div>
+  </dialog>
+
+  <dialog class="editor-dialog" id="researchEditorDialog" aria-labelledby="researchEditorTitle">
+    <form class="editor-content" id="researchPaperForm">
+      <header class="editor-header"><h2 id="researchEditorTitle">Add research paper</h2><button class="dialog-close" data-close-dialog="researchEditorDialog" type="button" aria-label="Close research paper editor">×</button></header>
+      <div class="editor-fields">
+        <label>Research section<select name="sectionId" required></select></label>
+        <label class="section-entry-full">Paper title<input name="title" maxlength="240" required /></label>
+        <label class="section-entry-full">Abstract<textarea name="abstract" rows="4" maxlength="5000"></textarea></label>
+        <label class="section-entry-full">Full description<textarea name="fullDescription" rows="5" maxlength="20000"></textarea></label>
+        <label>Author names<input name="authors" maxlength="1000" placeholder="Separate names with commas" /></label>
+        <label>Publication name<input name="publicationName" maxlength="240" /></label>
+        <label>Conference or Journal<input name="conferenceJournal" maxlength="240" /></label>
+        <label>Publication year<input name="publicationYear" type="number" min="1000" max="2999" step="1" /></label>
+        <label>Publication date<input name="publicationDate" type="date" /></label>
+        <label>Research domain<input name="researchDomain" maxlength="180" /></label>
+        <label>Paper type<select name="paperType"><option value="">Not specified</option><option>Journal</option><option>Conference</option><option>Preprint</option><option>Other</option></select></label>
+        <label>Keywords<input name="keywords" maxlength="1000" placeholder="Comma-separated keywords" /></label>
+        <label>DOI<input name="doi" maxlength="300" placeholder="10.xxxx/xxxxx (optional)" /></label>
+        <label>Google Scholar paper URL<input name="googleScholarPaperUrl" type="url" /></label>
+        <label>Scopus document URL<input name="scopusDocumentUrl" type="url" /></label>
+        <label>ORCID researcher profile URL<input name="orcidProfileUrl" type="url" /></label>
+        <label>DOI URL<input name="doiUrl" type="url" placeholder="https://doi.org/..." /></label>
+        <label>Publisher publication URL<input name="publisherUrl" type="url" /></label>
+        <label>ResearchGate paper URL<input name="researchGateUrl" type="url" /></label>
+        <label class="section-entry-full">Other academic links<textarea name="otherAcademicLinks" rows="3" placeholder="One per line: Label | https://example.com"></textarea></label>
+        <label>Research paper PDF<input id="researchPaperPdfInput" name="paperPdf" type="file" accept="application/pdf,.pdf" /></label>
+        <label>Optional cover image<input id="researchCoverInput" name="coverImage" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+        <label class="section-entry-full">Supplementary PDF files<input id="researchSupplementaryInput" name="supplementaryFiles" type="file" accept="application/pdf,.pdf" multiple /></label>
+        <div id="researchCurrentSupplementary" class="research-supplementary-list section-entry-full"></div>
+        <div id="researchFilePreviews" class="media-preview-list section-entry-full"></div>
+        <label>Display order<input name="displayOrder" type="number" min="0" step="1" value="0" required /></label>
+        <label>Published<input name="published" type="checkbox" /></label>
+      </div>
+      <p id="researchEditorStatus" class="research-editor-status" role="status" aria-live="polite"></p>
+      <p id="researchEditorError" class="form-error" role="alert"></p>
+      <div class="editor-actions"><button class="button button-primary" id="saveResearchPaperButton" type="submit">Save paper</button><button class="button button-secondary" data-close-dialog="researchEditorDialog" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="editor-dialog" id="academicProfileEditorDialog" aria-labelledby="academicProfileEditorTitle">
+    <form class="editor-content" id="academicProfileForm">
+      <header class="editor-header"><h2 id="academicProfileEditorTitle">Add academic profile</h2><button class="dialog-close" data-close-dialog="academicProfileEditorDialog" type="button" aria-label="Close academic profile editor">×</button></header>
+      <div class="editor-fields">
+        <label>Profile provider<select name="provider"><option>Google Scholar</option><option>Scopus Author</option><option>ORCID</option><option>ResearchGate</option><option>Other</option></select></label>
+        <label>Public label<input name="label" maxlength="100" placeholder="Optional label for other profiles" /></label>
+        <label class="section-entry-full">Researcher profile URL<input name="url" type="url" maxlength="1000" required placeholder="https://" /></label>
+        <label>Display order<input name="displayOrder" type="number" min="0" step="1" value="0" required /></label>
+        <label>Enable public display<input name="enabled" type="checkbox" /></label>
+      </div>
+      <p id="academicProfileEditorError" class="form-error" role="alert"></p>
+      <div class="editor-actions"><button class="button button-primary" type="submit">Save profile link</button><button class="button button-secondary" data-close-dialog="academicProfileEditorDialog" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="detail-view-dialog section-preview-dialog" id="researchPreviewDialog" aria-labelledby="researchPreviewTitle">
+    <button class="dialog-close" id="closeResearchPreviewButton" type="button" aria-label="Close publication preview">×</button>
+    <p class="eyebrow">PUBLICATION PREVIEW</p><h2 id="researchPreviewTitle"></h2>
+    <div id="researchPreviewContents"></div>
+  </dialog>
+
+  <dialog class="detail-view-dialog" id="projectDialog" aria-labelledby="dialogTitle" aria-describedby="dialogOverview">
+    <button class="dialog-close" type="button" aria-label="Close project details">×</button>
+    <p class="eyebrow">PROJECT DETAILS</p><h2 id="dialogTitle"></h2><p class="dialog-overview" id="dialogOverview"></p>
+    <div class="project-details-content" id="projectDetailsContent"></div>
+    <p class="dialog-status"><strong>Status:</strong> <span id="dialogStatus"></span></p>
+    <h3 class="dialog-tech-heading">Technologies Used</h3><ul class="dialog-technologies" id="dialogTechnologies"></ul>
+    <div class="dialog-links" id="dialogLinks" hidden></div>
+  </dialog>
+  <dialog class="detail-view-dialog" id="learningDetailsDialog" aria-labelledby="learningDetailsTitle"><button class="dialog-close" data-close-dialog="learningDetailsDialog" type="button" aria-label="Close learning entry">×</button><h2 id="learningDetailsTitle"></h2><div id="learningDetailsBody"></div></dialog>
+  <dialog class="confirmation-dialog" id="backupPreviewDialog" aria-labelledby="backupPreviewTitle">
+    <h2 id="backupPreviewTitle">Review backup before restoring</h2>
+    <pre id="backupPreviewContents" class="migration-preview"></pre>
+    <div class="editor-actions"><button class="button button-danger" id="confirmBackupRestoreButton" type="button">Restore this backup</button><button class="button button-secondary" id="cancelBackupRestoreButton" type="button">Cancel</button></div>
+  </dialog>
+  <dialog class="confirmation-dialog" id="resumeConfirmationDialog" aria-labelledby="resumeConfirmationTitle">
+    <h2 id="resumeConfirmationTitle"></h2><p id="resumeConfirmationMessage"></p>
+    <div class="editor-actions"><button class="button button-danger" id="confirmResumeActionButton" type="button">Confirm</button><button class="button button-secondary" id="cancelResumeActionButton" type="button">Cancel</button></div>
+  </dialog>
+  <dialog class="confirmation-dialog" id="confirmationDialog" aria-labelledby="confirmationTitle"><h2 id="confirmationTitle"></h2><p id="confirmationMessage"></p><div class="editor-actions"><button class="button button-primary" id="acceptConfirmationButton" type="button">Confirm</button><button class="button button-secondary" id="cancelConfirmationButton" type="button">Cancel</button></div></dialog>
+  <div class="management-toast" id="managementToast" role="status" aria-live="polite"></div>
+  <div class="admin-private-preview" aria-hidden="true">
+    <div id="profilePlaceholder">KN</div><img id="profilePhoto" alt="" hidden />
+    <button id="viewProfilePhotoButton" type="button" hidden>View profile photo</button>
+  </div>
+
+  <script src="portfolio-defaults.js?v=footer-favicon-social-1"></script>
+  <script src="portfolio-store.js?v=footer-favicon-social-1"></script>
+  <script src="portfolio-research.js?v=research-management-1"></script>
+  <script src="portfolio-backup.js?v=footer-favicon-social-1"></script>
+  <script src="image-cropper.js?v=cropper-1"></script>
+  <script src="admin-auth.js?v=footer-favicon-social-1"></script>
+  <script src="admin-ui.js?v=admin-redesign-2"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+# Environment & secret files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+credentials*
+secrets/
+
+# Local portfolio backups & database exports
+koppala-portfolio-backup*.json
+*-backup*.json
+*-backup*.zip
+*.sqlite*
+*.db
+
+# Editor & IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Logs, caches & temporary files
+*.log
+*.tmp
+*.bak
+.cache/
+tmp/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/

@@ -1,0 +1,465 @@
+/* ==========================================================================
+   Universal Portfolio Image Cropper Modal
+   ========================================================================== */
+
+.image-cropper-dialog {
+  width: min(1060px, calc(100vw - 24px));
+  max-width: none;
+  max-height: 94vh;
+  padding: 0;
+  margin: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 28px 80px rgba(15, 23, 42, 0.34);
+  overflow: hidden;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.image-cropper-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.66);
+  backdrop-filter: blur(5px);
+}
+
+.image-cropper-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: 94vh;
+}
+
+.image-cropper-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.image-cropper-heading {
+  min-width: 0;
+}
+
+.image-cropper-kicker {
+  margin: 0 0 2px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #2563eb;
+}
+
+.image-cropper-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-cropper-close {
+  width: 34px;
+  height: 34px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 20px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.image-cropper-close:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.image-cropper-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 292px;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.image-cropper-workspace {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  background: #0f172a;
+  min-height: 360px;
+}
+
+.cropper-stage {
+  position: relative;
+  flex: 1;
+  min-height: 340px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  background:
+    linear-gradient(45deg, #1e293b 25%, transparent 25%),
+    linear-gradient(-45deg, #1e293b 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1e293b 75%),
+    linear-gradient(-45deg, transparent 75%, #1e293b 75%),
+    #0f172a;
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  touch-action: none;
+  user-select: none;
+}
+
+.cropper-image-canvas {
+  position: absolute;
+  pointer-events: none;
+}
+
+.cropper-box {
+  position: absolute;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.64);
+  cursor: move;
+  touch-action: none;
+}
+
+.cropper-grid-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cropper-grid-lines::before,
+.cropper-grid-lines::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.cropper-grid-lines::before {
+  border-top: 1px solid rgba(255, 255, 255, 0.3);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.3);
+  top: 33.333%;
+  bottom: 33.333%;
+}
+
+.cropper-grid-lines::after {
+  border-left: 1px solid rgba(255, 255, 255, 0.3);
+  border-right: 1px solid rgba(255, 255, 255, 0.3);
+  left: 33.333%;
+  right: 33.333%;
+}
+
+.cropper-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: #ffffff;
+  border: 1.5px solid #2563eb;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  touch-action: none;
+}
+
+.cropper-handle[data-handle="nw"] { top: -6px; left: -6px; cursor: nwse-resize; }
+.cropper-handle[data-handle="n"]  { top: -6px; left: calc(50% - 6px); cursor: ns-resize; }
+.cropper-handle[data-handle="ne"] { top: -6px; right: -6px; cursor: nesw-resize; }
+.cropper-handle[data-handle="e"]  { top: calc(50% - 6px); right: -6px; cursor: ew-resize; }
+.cropper-handle[data-handle="se"] { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.cropper-handle[data-handle="s"]  { bottom: -6px; left: calc(50% - 6px); cursor: ns-resize; }
+.cropper-handle[data-handle="sw"] { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.cropper-handle[data-handle="w"]  { top: calc(50% - 6px); left: -6px; cursor: ew-resize; }
+
+.cropper-stage-hint {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: #94a3b8;
+  text-align: center;
+}
+
+/* Sidebar Controls */
+.image-cropper-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px;
+  border-left: 1px solid #e2e8f0;
+  background: #f8fafc;
+  overflow-y: auto;
+}
+
+.cropper-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cropper-group-label {
+  margin: 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.cropper-preview-frame {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  max-height: 155px;
+  padding: 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background:
+    linear-gradient(45deg, #f1f5f9 25%, transparent 25%),
+    linear-gradient(-45deg, #f1f5f9 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #f1f5f9 75%),
+    linear-gradient(-45deg, transparent 75%, #f1f5f9 75%),
+    #ffffff;
+  background-size: 14px 14px;
+  background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+}
+
+.cropper-live-preview {
+  max-width: 100%;
+  max-height: 136px;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+}
+
+.cropper-dimensions-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.cropper-dim-pill {
+  padding: 7px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.cropper-dim-pill span {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.cropper-dim-pill strong {
+  display: block;
+  margin-top: 2px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: #0f172a;
+}
+
+.cropper-aspect-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cropper-aspect-btn {
+  padding: 6px 5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #334155;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cropper-aspect-btn:hover {
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+.cropper-aspect-btn.is-active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.cropper-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cropper-zoom-slider {
+  flex: 1;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.cropper-mini-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cropper-mini-btn:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+.cropper-rotate-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.cropper-action-btn {
+  padding: 7px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cropper-action-btn:hover {
+  border-color: #2563eb;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.cropper-error {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.image-cropper-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.cropper-output-note {
+  margin: 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.image-cropper-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.cropper-btn {
+  min-height: 38px;
+  padding: 8px 16px;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.cropper-btn-secondary {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+.cropper-btn-secondary:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.cropper-btn-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.cropper-btn-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.cropper-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+@media (max-width: 840px) {
+  .image-cropper-body {
+    grid-template-columns: 1fr;
+  }
+
+  .image-cropper-workspace {
+    min-height: 270px;
+    padding: 12px;
+  }
+
+  .cropper-stage {
+    min-height: 250px;
+  }
+
+  .image-cropper-sidebar {
+    border-left: 0;
+    border-top: 1px solid #e2e8f0;
+    padding: 14px;
+  }
+}
+
+@media (max-width: 480px) {
+  .image-cropper-dialog {
+    width: calc(100vw - 12px);
+    max-height: 96vh;
+    border-radius: 12px;
+  }
+
+  .image-cropper-header,
+  .image-cropper-footer {
+    padding: 12px 14px;
+  }
+
+  .image-cropper-footer-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .cropper-handle {
+    width: 16px;
+    height: 16px;
+  }
+}
