@@ -1384,15 +1384,18 @@
       mobileBtn.setAttribute('aria-pressed', String(isMobileMode));
     }
 
+    const previewFrame = document.getElementById('contactPhotoSizePreviewFrame');
     if (previewImg && previewPlaceholder) {
       if (contactPhotoSavedUrl) {
         if (previewImg.src !== contactPhotoSavedUrl) previewImg.src = contactPhotoSavedUrl;
         previewImg.hidden = false;
         previewPlaceholder.hidden = true;
+        if (previewFrame) previewFrame.classList.add('has-contact-image');
       } else {
         previewImg.removeAttribute('src');
         previewImg.hidden = true;
         previewPlaceholder.hidden = false;
+        if (previewFrame) previewFrame.classList.remove('has-contact-image');
       }
     }
 
@@ -1852,7 +1855,7 @@
           ? await window.PortfolioImageCropper.openCropper(file, {
               kicker: 'CONTACT SECTION IMAGE',
               title: file.name,
-              defaultAspect: '3:2'
+              defaultAspect: 'original'
             })
           : await readImageFile(file);
         if (!result) {

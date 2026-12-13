@@ -1563,15 +1563,18 @@
     if (contactImageUrl) URL.revokeObjectURL(contactImageUrl);
     contactImageUrl = typeof url === 'string' && url.startsWith('blob:') ? url : '';
     if (!contactProfilePhoto || !contactProfilePlaceholder) return;
+    const container = contactProfilePhoto.closest('.contact-profile-image');
     if (!url) {
       contactProfilePhoto.hidden = true;
       contactProfilePhoto.removeAttribute('src');
       contactProfilePlaceholder.hidden = false;
+      if (container) container.classList.remove('has-contact-image');
       return;
     }
     contactProfilePhoto.src = url;
     contactProfilePhoto.hidden = false;
     contactProfilePlaceholder.hidden = true;
+    if (container) container.classList.add('has-contact-image');
   }
 
   function renderAcademicProfiles(profiles) {
@@ -2095,6 +2098,8 @@
     if (contactProfilePhoto) {
       contactProfilePhoto.hidden = true;
       contactProfilePhoto.removeAttribute('src');
+      const container = contactProfilePhoto.closest('.contact-profile-image');
+      if (container) container.classList.remove('has-contact-image');
     }
     if (contactProfilePlaceholder) contactProfilePlaceholder.hidden = false;
   }

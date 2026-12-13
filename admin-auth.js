@@ -74,7 +74,7 @@
     });
     managerLoad = new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'portfolio-management.js?v=footer-favicon-social-1';
+      script.src = 'portfolio-management.js?v=contact-uncropped-2';
       script.onload = () => {
         const sectionsScript = document.createElement('script');
         sectionsScript.src = 'portfolio-sections-admin.js?v=cropper-1';
