@@ -968,6 +968,14 @@ body.admin-page {
   color: var(--admin-muted);
 }
 
+.admin-page .content-managed-record .management-record-copy p {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
 .admin-page .management-record-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1033,6 +1041,14 @@ body.admin-page {
   font-family: var(--admin-font);
   font-size: 13px;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.admin-page .editor-fields > label textarea {
+  min-height: 112px;
+  max-height: 360px;
+  overflow-y: auto;
+  line-height: 1.55;
+  resize: vertical;
 }
 
 .admin-page input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,

@@ -42,7 +42,7 @@
         { name: 'organization', label: 'Organization', required: true, maxLength: 160 },
         { name: 'startDate', label: 'Start Date', type: 'date', required: true, help: 'Required for new experience records.' },
         { name: 'endDate', label: 'End Date', type: 'date', help: 'Leave blank if this experience is ongoing.' },
-        { name: 'description', label: 'Description', type: 'textarea', maxLength: 800 },
+        { name: 'description', label: 'Description', type: 'textarea' },
         { name: 'published', label: 'Published on the public portfolio', type: 'checkbox' }
       ]
     },
@@ -333,19 +333,40 @@
     }, 'skillsAdminStatus', 'Skill order saved.');
   }
 
+  function autoResizeTextarea(textarea) {
+    if (!textarea || textarea.tagName !== 'TEXTAREA') return;
+    textarea.style.height = 'auto';
+    const measuredHeight = textarea.scrollHeight;
+    if (measuredHeight > 0) {
+      textarea.style.height = `${Math.min(Math.max(measuredHeight, 112), 360)}px`;
+    }
+  }
+
+  function resizeEditorTextareas() {
+    fields.querySelectorAll('textarea').forEach((textarea) => autoResizeTextarea(textarea));
+  }
+
   function appendEditorField(spec, value) {
     const label = element('label', '', spec.label);
     let control;
     if (spec.type === 'textarea') {
       control = document.createElement('textarea');
       control.rows = 4;
+      control.addEventListener('input', () => autoResizeTextarea(control));
+      control.addEventListener('paste', () => {
+        if (typeof queueMicrotask === 'function') {
+          queueMicrotask(() => autoResizeTextarea(control));
+        } else {
+          setTimeout(() => autoResizeTextarea(control), 0);
+        }
+      });
     } else {
       control = document.createElement('input');
       control.type = ['checkbox', 'date'].includes(spec.type) ? spec.type : 'text';
     }
     control.name = spec.name;
     if (spec.required) control.required = true;
-    if (spec.maxLength) control.maxLength = spec.maxLength;
+    if (Number.isInteger(spec.maxLength) && spec.maxLength > 0) control.maxLength = spec.maxLength;
     if (spec.type === 'checkbox') {
       control.checked = value !== false;
       label.className = 'content-checkbox-field';
@@ -356,6 +377,7 @@
     }
     if (spec.help) label.append(element('small', 'field-help', spec.help));
     fields.append(label);
+    if (spec.type === 'textarea') autoResizeTextarea(control);
   }
 
   function isValidIsoDate(value) {
@@ -451,6 +473,10 @@
       bindExperienceDateValidation();
     }
     dialog.showModal();
+    resizeEditorTextareas();
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(resizeEditorTextareas);
+    }
   }
 
   function closeEditor() {
@@ -489,7 +515,9 @@
     config.fields.forEach((spec) => {
       record[spec.name] = spec.type === 'checkbox'
         ? Boolean(form.elements[spec.name].checked)
-        : String(values.get(spec.name) || '').trim();
+        : spec.type === 'textarea'
+          ? String(form.elements[spec.name].value || '').replace(/\r\n?/g, '\n').trim()
+          : String(values.get(spec.name) || '').trim();
     });
     if (kind === 'experience' && !record.startDate && existingExperience) {
       if (existingExperience.startDate) record.startDate = existingExperience.startDate;

@@ -61,6 +61,183 @@
     return element;
   }
 
+  function appendInlineMarkdown(parent, text) {
+    const source = String(text || '');
+    let index = 0;
+
+    const findClosing = (marker, startFrom) => {
+      let pos = startFrom;
+      while (pos < source.length) {
+        let hit = source.indexOf(marker, pos);
+        if (hit === -1) return -1;
+        while (marker === '**' && source[hit + 2] === '*') {
+          hit += 1;
+        }
+        if (source[hit - 1] === '\\') {
+          pos = hit + marker.length;
+          continue;
+        }
+        if ((marker === '*' || marker === '_') && /\s/.test(source[hit - 1] || '')) {
+          pos = hit + marker.length;
+          continue;
+        }
+        return hit;
+      }
+      return -1;
+    };
+
+    const appendText = (chunk) => {
+      if (chunk) parent.append(document.createTextNode(chunk));
+    };
+
+    while (index < source.length) {
+      if (source[index] === '\\' && index + 1 < source.length && /[*_`\\]/.test(source[index + 1])) {
+        appendText(source[index + 1]);
+        index += 2;
+        continue;
+      }
+
+      if (source[index] === '`') {
+        const closeIdx = source.indexOf('`', index + 1);
+        if (closeIdx > index + 1) {
+          const codeEl = document.createElement('code');
+          codeEl.textContent = source.slice(index + 1, closeIdx);
+          parent.append(codeEl);
+          index = closeIdx + 1;
+          continue;
+        }
+      }
+
+      if (
+        (source.startsWith('**', index) || source.startsWith('__', index)) &&
+        !/\s/.test(source[index + 2] || '')
+      ) {
+        const marker = source.slice(index, index + 2);
+        const closeIdx = findClosing(marker, index + 2);
+        if (closeIdx > index + 2 && !/\s/.test(source[closeIdx - 1] || '')) {
+          const strongEl = document.createElement('strong');
+          appendInlineMarkdown(strongEl, source.slice(index + 2, closeIdx));
+          parent.append(strongEl);
+          index = closeIdx + 2;
+          continue;
+        }
+      }
+
+      if (
+        (source[index] === '*' || source[index] === '_') &&
+        source[index + 1] !== source[index] &&
+        !/\s/.test(source[index + 1] || '') &&
+        !(source[index] === '_' && /[a-z0-9]/i.test(source[index - 1] || ''))
+      ) {
+        const marker = source[index];
+        const closeIdx = findClosing(marker, index + 1);
+        if (
+          closeIdx > index + 1 &&
+          !(marker === '_' && /[a-z0-9]/i.test(source[closeIdx + 1] || ''))
+        ) {
+          const emEl = document.createElement('em');
+          appendInlineMarkdown(emEl, source.slice(index + 1, closeIdx));
+          parent.append(emEl);
+          index = closeIdx + 1;
+          continue;
+        }
+      }
+
+      let next = index + 1;
+      while (next < source.length && !/[*_`\\]/.test(source[next])) {
+        next += 1;
+      }
+      appendText(source.slice(index, next));
+      index = next;
+    }
+  }
+
+  function appendInlineLines(parent, lines) {
+    lines.forEach((line, idx) => {
+      if (idx > 0) parent.append(document.createElement('br'));
+      appendInlineMarkdown(parent, line.replace(/\s{2,}$/, ''));
+    });
+  }
+
+  function renderSafeMarkdown(container, rawText) {
+    if (!container) return;
+    container.replaceChildren();
+    const normalized = String(rawText || '').replace(/\r\n?/g, '\n').trim();
+    if (!normalized) return;
+
+    const lines = normalized.split('\n');
+    const ulPattern = /^\s*[-*•]\s+(.+)$/;
+    const olPattern = /^\s*\d+[.)]\s+(.+)$/;
+    const headingPattern = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+    let index = 0;
+
+    const consumeList = (tagName, pattern) => {
+      const list = document.createElement(tagName);
+      while (index < lines.length) {
+        const match = lines[index].match(pattern);
+        if (!match) break;
+        const item = document.createElement('li');
+        const itemLines = [match[1]];
+        index += 1;
+        while (
+          index < lines.length &&
+          lines[index].trim() &&
+          !ulPattern.test(lines[index]) &&
+          !olPattern.test(lines[index]) &&
+          !headingPattern.test(lines[index].trim()) &&
+          /^\s{2,}/.test(lines[index])
+        ) {
+          itemLines.push(lines[index].trim());
+          index += 1;
+        }
+        appendInlineLines(item, itemLines);
+        list.append(item);
+      }
+      container.append(list);
+    };
+
+    while (index < lines.length) {
+      const line = lines[index];
+      if (!line.trim()) {
+        index += 1;
+        continue;
+      }
+      const headingMatch = line.trim().match(headingPattern);
+      if (headingMatch) {
+        const headingEl = document.createElement('h4');
+        headingEl.className = 'experience-md-heading';
+        appendInlineMarkdown(headingEl, headingMatch[2]);
+        container.append(headingEl);
+        index += 1;
+        continue;
+      }
+      if (ulPattern.test(line)) {
+        consumeList('ul', ulPattern);
+        continue;
+      }
+      if (olPattern.test(line)) {
+        consumeList('ol', olPattern);
+        continue;
+      }
+      const paragraphLines = [];
+      while (
+        index < lines.length &&
+        lines[index].trim() &&
+        !ulPattern.test(lines[index]) &&
+        !olPattern.test(lines[index]) &&
+        !headingPattern.test(lines[index].trim())
+      ) {
+        paragraphLines.push(lines[index]);
+        index += 1;
+      }
+      if (paragraphLines.length) {
+        const p = document.createElement('p');
+        appendInlineLines(p, paragraphLines);
+        container.append(p);
+      }
+    }
+  }
+
   function safeLink(label, url) {
     let parsed;
     try {
@@ -1825,7 +2002,15 @@
       item.append(createElement('h3', '', title.trim()));
       const organization = kind === 'experience' ? record.organization : record.institution;
       if (organization && organization !== title) item.append(createElement('p', '', organization));
-      if (record.description) item.append(createElement('small', '', record.description));
+      if (record.description) {
+        if (kind === 'experience') {
+          const descriptionBlock = createElement('div', 'experience-description');
+          renderSafeMarkdown(descriptionBlock, record.description);
+          if (descriptionBlock.childNodes.length) item.append(descriptionBlock);
+        } else {
+          item.append(createElement('small', '', record.description));
+        }
+      }
       timeline.append(item);
     });
   }

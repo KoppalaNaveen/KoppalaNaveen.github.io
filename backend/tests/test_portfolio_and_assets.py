@@ -400,3 +400,53 @@ def test_profile_photo_upload_generates_webp_variant_and_preserves_original(
     assert upload2.status_code == 200
     assert orig_key not in mock_storage.objects
     assert opt_key not in mock_storage.objects
+
+
+def test_experience_long_description_roundtrip_without_truncation(
+    client: TestClient,
+    admin_user: AdminUser,
+) -> None:
+    paragraphs = [
+        "## Full-Stack Development Intern — Infosys Springboard\n\n"
+        "- Built REST APIs with **FastAPI** and Pydantic v2 validation.\n"
+        "- Preserved Markdown `code`, bullets, and Unicode — · ✓ 🚀 中文 & < >.",
+    ]
+    paragraphs.extend(
+        f"Paragraph {idx}: Delivered backend & frontend features without truncation.\n"
+        f"- Task {idx}.1: Verified multi-line text persistence in PostgreSQL JSON."
+        for idx in range(1, 55)
+    )
+    long_description = "\n\n".join(paragraphs)
+    assert len(long_description) > 5500
+
+    headers = _login_headers(client, admin_user)
+    experience_record = {
+        "id": "experience-long-desc-1",
+        "role": "Full-Stack Development Intern",
+        "organization": "Infosys Springboard",
+        "startDate": "2026-06-29",
+        "endDate": "2026-08-21",
+        "description": long_description,
+        "displayOrder": 0,
+        "published": True,
+    }
+
+    save_res = client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={"experience": [experience_record]},
+    )
+    assert save_res.status_code == 200
+    saved_experience = save_res.json()["experience"][0]
+    assert saved_experience["description"] == long_description
+    assert len(saved_experience["description"]) == len(long_description)
+
+    admin_get = client.get("/api/admin/portfolio", headers=headers)
+    assert admin_get.status_code == 200
+    assert admin_get.json()["settings"]["experience"][0]["description"] == long_description
+
+    public_get = client.get("/api/portfolio")
+    assert public_get.status_code == 200
+    public_desc = public_get.json()["settings"]["experience"][0]["description"]
+    assert public_desc == long_description
+    assert len(public_desc) == len(long_description)
