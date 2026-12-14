@@ -76,6 +76,97 @@ def normalize_builtin_section_order(
     return [*active, *archived]
 
 
+def normalize_global_section_order(
+    raw_section_order: Any,
+    raw_builtin_order: Any,
+    custom_sections: list[dict[str, Any]] | list[Section],
+    archived_keys: Optional[list[str]] = None,
+) -> dict[str, list[str]]:
+    """Computes one canonical global ordering across built-in and custom sections."""
+    archived_set = {k for k in (archived_keys or []) if isinstance(k, str)}
+
+    def _sec_id(sec: Any) -> str:
+        return sec["id"] if isinstance(sec, dict) else sec.id
+
+    def _sec_kind(sec: Any) -> str:
+        val = sec.get("sectionKind") if isinstance(sec, dict) else sec.section_kind
+        return val or "custom"
+
+    def _sec_order(sec: Any) -> int:
+        val = sec.get("displayOrder") if isinstance(sec, dict) else sec.display_order
+        return int(val) if isinstance(val, int) else 0
+
+    def _sec_title(sec: Any) -> str:
+        val = sec.get("title") if isinstance(sec, dict) else sec.title
+        return str(val or "")
+
+    sorted_custom = sorted(
+        [s for s in custom_sections if _sec_kind(s) == "custom"],
+        key=lambda s: (_sec_order(s), _sec_title(s)),
+    )
+    custom_ids = [_sec_id(s) for s in sorted_custom]
+    allowed_custom_keys = {f"custom:{cid}" for cid in custom_ids}
+    allowed_builtin_keys = {f"builtin:{bid}" for bid in DEFAULT_BUILTIN_SECTION_ORDER}
+    allowed_keys = allowed_builtin_keys | allowed_custom_keys
+
+    builtin_seq = normalize_builtin_section_order(raw_builtin_order, archived_keys)
+    ordered_valid: list[str] = []
+    seen: set[str] = set()
+
+    if isinstance(raw_section_order, list):
+        for key in raw_section_order:
+            if isinstance(key, str) and key in allowed_keys and key not in seen:
+                seen.add(key)
+                ordered_valid.append(key)
+
+    if not ordered_valid:
+        for bid in builtin_seq:
+            bkey = f"builtin:{bid}"
+            if bkey not in seen:
+                seen.add(bkey)
+                ordered_valid.append(bkey)
+            if bid == "research":
+                for cid in custom_ids:
+                    ckey = f"custom:{cid}"
+                    if ckey not in seen:
+                        seen.add(ckey)
+                        ordered_valid.append(ckey)
+    else:
+        for bid in builtin_seq:
+            bkey = f"builtin:{bid}"
+            if bkey not in seen:
+                seen.add(bkey)
+                ordered_valid.append(bkey)
+
+    missing_custom = [f"custom:{cid}" for cid in custom_ids if f"custom:{cid}" not in seen]
+    if missing_custom:
+        insert_idx = len(ordered_valid)
+        last_custom_idx = -1
+        research_idx = -1
+        for idx, key in enumerate(ordered_valid):
+            if key in allowed_custom_keys and key not in archived_set:
+                last_custom_idx = idx
+            elif key == "builtin:research":
+                research_idx = idx
+        if last_custom_idx >= 0:
+            insert_idx = last_custom_idx + 1
+        elif research_idx >= 0:
+            insert_idx = research_idx + 1
+        ordered_valid[insert_idx:insert_idx] = missing_custom
+        seen.update(missing_custom)
+
+    active = [key for key in ordered_valid if key not in archived_set]
+    archived = [key for key in ordered_valid if key in archived_set]
+    all_keys = [*active, *archived]
+    return {
+        "active": active,
+        "archived": archived,
+        "all": all_keys,
+        "builtIn": [key[len("builtin:") :] for key in all_keys if key.startswith("builtin:")],
+        "custom": [key[len("custom:") :] for key in all_keys if key.startswith("custom:")],
+    }
+
+
 def _create_profile_webp_variant(
     data: bytes,
     *,
@@ -436,10 +527,14 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
                 settings_data["profilePhotoAssetId"] = profile_photo_id
             if contact_photo_id:
                 settings_data["contactPhotoAssetId"] = contact_photo_id
-            settings_data["builtInSectionOrder"] = normalize_builtin_section_order(
+            global_order = normalize_global_section_order(
+                settings_data.get("sectionOrder"),
                 settings_data.get("builtInSectionOrder"),
+                sections,
                 settings_data.get("archivedPortfolioSections"),
             )
+            settings_data["sectionOrder"] = global_order["all"]
+            settings_data["builtInSectionOrder"] = global_order["builtIn"]
         if not include_unpublished:
             archived = set((settings_data or {}).get("archivedPortfolioSections") or [])
             published_section_ids = {
@@ -508,10 +603,14 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
             settings_data["profilePhotoAssetId"] = profile_photo_id
         if contact_photo_id:
             settings_data["contactPhotoAssetId"] = contact_photo_id
-        settings_data["builtInSectionOrder"] = normalize_builtin_section_order(
+        global_order = normalize_global_section_order(
+            settings_data.get("sectionOrder"),
             settings_data.get("builtInSectionOrder"),
+            section_rows,
             settings_data.get("archivedPortfolioSections"),
         )
+        settings_data["sectionOrder"] = global_order["all"]
+        settings_data["builtInSectionOrder"] = global_order["builtIn"]
 
     if not include_unpublished:
         published_section_ids = {sec.id for sec in section_rows}
@@ -703,14 +802,7 @@ def delete_section(db: Session, storage: StorageProvider, section_id: str) -> No
 
 
 def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> dict[str, Any]:
-    """Atomically persists active built-in and custom section ordering without shifting archived items."""
-    for section_id in payload.builtInSectionOrder:
-        if section_id not in ALLOWED_BUILTIN_SECTION_IDS:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Unknown built-in section ID: {section_id}",
-            )
-
+    """Atomically persists unified global section ordering across built-in and custom sections."""
     now = _iso_now()
     settings_row = db.get(PortfolioSettings, "portfolio")
     if settings_row is None:
@@ -726,43 +818,92 @@ def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> di
         if isinstance(key, str) and key.startswith("custom:")
     }
 
-    normalized_builtin = normalize_builtin_section_order(
-        payload.builtInSectionOrder,
-        archived_list,
-    )
-    next_data["builtInSectionOrder"] = normalized_builtin
-    next_data["updatedAt"] = now
-    settings_row.data = next_data
-    settings_row.updated_at = now
-
     all_sections = list(db.scalars(select(Section).order_by(Section.display_order.asc(), Section.title.asc())))
     custom_sections_by_id = {sec.id: sec for sec in all_sections if (sec.section_kind or "custom") == "custom"}
 
-    ordered_active_custom: list[Section] = []
-    seen_custom: set[str] = set()
+    for section_id in payload.builtInSectionOrder:
+        if section_id not in ALLOWED_BUILTIN_SECTION_IDS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown built-in section ID: {section_id}",
+            )
     for custom_id in payload.customSectionOrder:
-        sec = custom_sections_by_id.get(custom_id)
-        if sec is None:
+        if custom_id not in custom_sections_by_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Unknown custom section ID: {custom_id}",
             )
-        if custom_id in seen_custom:
-            continue
-        seen_custom.add(custom_id)
-        if custom_id not in archived_custom:
-            ordered_active_custom.append(sec)
 
-    for sec in all_sections:
-        if sec.id in custom_sections_by_id and sec.id not in seen_custom and sec.id not in archived_custom:
-            seen_custom.add(sec.id)
-            ordered_active_custom.append(sec)
+    raw_unified: list[str] = []
+    if payload.sectionOrder:
+        for key in payload.sectionOrder:
+            if not isinstance(key, str):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid section key.")
+            if key.startswith("builtin:"):
+                bid = key[len("builtin:") :]
+                if bid not in ALLOWED_BUILTIN_SECTION_IDS:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Unknown built-in section ID: {bid}",
+                    )
+            elif key.startswith("custom:"):
+                cid = key[len("custom:") :]
+                if cid not in custom_sections_by_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Unknown custom section ID: {cid}",
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid section key format: {key}",
+                )
+            raw_unified.append(key)
+    else:
+        existing_global = list(next_data.get("sectionOrder") or [])
+        if existing_global and not payload.customSectionOrder and payload.builtInSectionOrder:
+            # Replace built-in slots in-place preserving existing relative custom positions
+            b_iter = iter(payload.builtInSectionOrder)
+            for key in existing_global:
+                if isinstance(key, str) and key.startswith("builtin:"):
+                    nxt = next(b_iter, None)
+                    if nxt:
+                        raw_unified.append(f"builtin:{nxt}")
+                elif isinstance(key, str):
+                    raw_unified.append(key)
+            for rem in b_iter:
+                raw_unified.append(f"builtin:{rem}")
 
-    for index, sec in enumerate(ordered_active_custom):
-        sec.display_order = index
-        sec.updated_at = now
+    ordered_custom_source = list(all_sections)
+    if payload.customSectionOrder:
+        custom_rank = {cid: idx for idx, cid in enumerate(payload.customSectionOrder)}
+        ordered_custom_source.sort(key=lambda s: (custom_rank.get(s.id, len(custom_rank) + s.display_order), s.title))
 
-    archived_start = len(ordered_active_custom)
+    global_order = normalize_global_section_order(
+        raw_unified if raw_unified else None,
+        payload.builtInSectionOrder or next_data.get("builtInSectionOrder"),
+        ordered_custom_source,
+        archived_list,
+    )
+
+    next_data["sectionOrder"] = global_order["all"]
+    next_data["builtInSectionOrder"] = global_order["builtIn"]
+    next_data["updatedAt"] = now
+    settings_row.data = next_data
+    settings_row.updated_at = now
+
+    active_custom_ids = [
+        key[len("custom:") :]
+        for key in global_order["active"]
+        if key.startswith("custom:") and key[len("custom:") :] not in archived_custom
+    ]
+    for index, custom_id in enumerate(active_custom_ids):
+        sec = custom_sections_by_id.get(custom_id)
+        if sec is not None:
+            sec.display_order = index
+            sec.updated_at = now
+
+    archived_start = len(active_custom_ids)
     archived_offset = 0
     for sec in all_sections:
         if sec.id in custom_sections_by_id and sec.id in archived_custom:
@@ -773,8 +914,9 @@ def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> di
 
     db.commit()
     return {
-        "builtInSectionOrder": normalized_builtin,
-        "customSectionOrder": [sec.id for sec in ordered_active_custom],
+        "sectionOrder": global_order["all"],
+        "builtInSectionOrder": global_order["builtIn"],
+        "customSectionOrder": active_custom_ids,
         "updatedAt": now,
     }
 
@@ -856,10 +998,17 @@ def update_portfolio_settings(db: Session, payload: dict[str, Any]) -> dict[str,
 
     if "builtInSectionOrder" not in merged and "builtInSectionOrder" in prev_data:
         merged["builtInSectionOrder"] = prev_data["builtInSectionOrder"]
-    merged["builtInSectionOrder"] = normalize_builtin_section_order(
+    if "sectionOrder" not in merged and "sectionOrder" in prev_data:
+        merged["sectionOrder"] = prev_data["sectionOrder"]
+    all_sections_for_settings = list(db.scalars(select(Section).order_by(Section.display_order.asc(), Section.title.asc())))
+    global_order = normalize_global_section_order(
+        merged.get("sectionOrder"),
         merged.get("builtInSectionOrder"),
+        all_sections_for_settings,
         merged.get("archivedPortfolioSections"),
     )
+    merged["sectionOrder"] = global_order["all"]
+    merged["builtInSectionOrder"] = global_order["builtIn"]
 
     row.data = merged
     row.profile_photo_asset_id = merged.get("profilePhotoAssetId") or None

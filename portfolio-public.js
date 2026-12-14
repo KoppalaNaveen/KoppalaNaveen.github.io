@@ -15,6 +15,7 @@
   let activeProjects = PortfolioSeedProjects.filter((project) => project.published === true);
   let publicImageUrls = [];
   let dynamicAssetUrls = [];
+  let currentDynamicSections = [];
   let profileImageUrl = '';
   let profileFallbackUrl = '';
   let contactImageUrl = '';
@@ -267,8 +268,13 @@
     if (!Array.isArray(sections) || !Array.isArray(entries)) {
       throw new Error('Published section data must be lists.');
     }
+    currentDynamicSections = sections;
     dynamicAssetUrls.forEach((url) => URL.revokeObjectURL(url));
     dynamicAssetUrls = [];
+    const main = document.getElementById('mainContent');
+    if (main) {
+      main.querySelectorAll('[data-dynamic-custom-section="true"]').forEach((node) => node.remove());
+    }
     const mount = document.getElementById('dynamicSectionsMount');
     if (!mount) return;
     mount.replaceChildren();
@@ -286,6 +292,8 @@
       sectionElement.dataset.sectionId = section.id;
       if (section.sectionKind !== 'custom' && isResearchSection) {
         sectionElement.dataset.builtinSection = 'research';
+      } else {
+        sectionElement.dataset.dynamicCustomSection = 'true';
       }
       const container = createElement('div', 'container');
       const heading = createElement('div', 'section-heading split-heading');
@@ -1844,10 +1852,10 @@
     });
     const footer = document.querySelector('footer.footer');
     if (footer) footer.hidden = hiddenSectionIds.has('footer');
-    document.querySelectorAll('#dynamicSectionsMount [data-builtin-section="research"]').forEach((section) => {
+    document.querySelectorAll('#mainContent [data-builtin-section="research"]').forEach((section) => {
       section.hidden = hiddenSectionIds.has('research');
     });
-    document.querySelectorAll('#dynamicSectionsMount [data-section-id]').forEach((section) => {
+    document.querySelectorAll('#mainContent [data-section-id]').forEach((section) => {
       const sectionId = section.dataset.sectionId;
       const key = section.dataset.builtinSection
         ? `builtin:${section.dataset.builtinSection}`
@@ -1870,35 +1878,54 @@
     renumberSections();
   }
 
-  function applyMainSectionOrder(rawOrder, archivedKeys) {
+  function applyMainSectionOrder(rawSectionOrder, rawBuiltInOrder, archivedKeys) {
     const main = document.getElementById('mainContent');
     if (!main) return;
-    const normalized = window.PortfolioStore && window.PortfolioStore.normalizeBuiltInSectionOrder
-      ? window.PortfolioStore.normalizeBuiltInSectionOrder(rawOrder, archivedKeys).all
-      : (Array.isArray(rawOrder) ? rawOrder : []);
+    const normalized = window.PortfolioStore && window.PortfolioStore.normalizeGlobalSectionOrder
+      ? window.PortfolioStore.normalizeGlobalSectionOrder(
+          rawSectionOrder,
+          rawBuiltInOrder,
+          currentDynamicSections,
+          archivedKeys
+        ).all
+      : (Array.isArray(rawSectionOrder) ? rawSectionOrder : []);
     if (!normalized.length) return;
 
     const nodes = [];
     const seen = new Set();
-    const pushId = (id) => {
-      if (!id || seen.has(id)) return;
-      const node = document.getElementById(id);
-      if (node && node.parentElement === main) {
-        seen.add(id);
+    const pushNode = (node) => {
+      if (!node || seen.has(node)) return;
+      if (node.parentElement === main || node.dataset && node.dataset.dynamicCustomSection === 'true') {
+        seen.add(node);
         nodes.push(node);
       }
     };
+    const pushId = (id) => {
+      if (!id) return;
+      pushNode(document.getElementById(id));
+    };
+
     normalized.forEach((key) => {
-      if (key === 'footer') return;
-      if (key === 'research') {
+      if (key === 'builtin:footer' || key === 'footer') return;
+      if (key === 'builtin:research' || key === 'research') {
         pushId('dynamicSectionsMount');
         pushId('academicProfilesMount');
         return;
       }
+      if (key.startsWith('builtin:')) {
+        pushId(builtInSectionElementIds[key.slice('builtin:'.length)]);
+        return;
+      }
+      if (key.startsWith('custom:')) {
+        pushId(`portfolio-section-${key.slice('custom:'.length)}`);
+        return;
+      }
       pushId(builtInSectionElementIds[key]);
     });
+
     const currentChildren = [...main.children];
-    const desiredOrderMatches = nodes.every((node, idx) => currentChildren[idx] === node);
+    const desiredOrderMatches = nodes.length === currentChildren.length &&
+      nodes.every((node, idx) => currentChildren[idx] === node);
     if (!desiredOrderMatches && nodes.length) {
       nodes.forEach((node) => main.append(node));
     }
@@ -1916,7 +1943,11 @@
     archivedPortfolioSections.forEach((key) => {
       if (key.startsWith('builtin:')) hiddenBuiltInSections.add(key.slice('builtin:'.length));
     });
-    applyMainSectionOrder(settings.builtInSectionOrder, settings.archivedPortfolioSections);
+    applyMainSectionOrder(
+      settings.sectionOrder,
+      settings.builtInSectionOrder,
+      settings.archivedPortfolioSections
+    );
     const name = typeof settings.name === 'string' && settings.name.trim()
       ? settings.name.trim()
       : 'Koppala Naveen';

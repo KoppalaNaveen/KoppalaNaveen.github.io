@@ -699,12 +699,15 @@
   }
 
   async function saveSectionOrder(orderPayload) {
+    const sectionOrder = Array.isArray(orderPayload && orderPayload.sectionOrder)
+      ? orderPayload.sectionOrder
+      : [];
     const builtInOrder = Array.isArray(orderPayload && orderPayload.builtInSectionOrder)
       ? orderPayload.builtInSectionOrder
-      : [];
+      : sectionOrder.filter((k) => typeof k === 'string' && k.startsWith('builtin:')).map((k) => k.slice('builtin:'.length));
     const customOrder = Array.isArray(orderPayload && orderPayload.customSectionOrder)
       ? orderPayload.customSectionOrder
-      : [];
+      : sectionOrder.filter((k) => typeof k === 'string' && k.startsWith('custom:')).map((k) => k.slice('custom:'.length));
     const database = await openDatabase();
     const transaction = database.transaction([SETTINGS_STORE, SECTIONS_STORE], 'readwrite');
     const settingsStore = transaction.objectStore(SETTINGS_STORE);
@@ -717,6 +720,7 @@
       settingsStore.put({
         ...previous,
         id: 'portfolio',
+        sectionOrder: sectionOrder.length ? sectionOrder : previous.sectionOrder,
         builtInSectionOrder: builtInOrder,
         createdAt: previous.createdAt || now,
         updatedAt: now
@@ -744,7 +748,7 @@
 
     await transactionDone(transaction);
     announceSettingsUpdated();
-    return { builtInSectionOrder: builtInOrder, customSectionOrder: customOrder };
+    return { sectionOrder, builtInSectionOrder: builtInOrder, customSectionOrder: customOrder };
   }
 
   async function savePortfolioSettings(settings) {
@@ -930,6 +934,106 @@
     if (index < 0 || target < 0 || target >= list.length) return null;
     [list[index], list[target]] = [list[target], list[index]];
     return list;
+  }
+
+  function isCustomSectionRecord(section) {
+    if (!section) return false;
+    if (section.sectionKind === 'custom') return true;
+    if (section.sectionKind) return false;
+    return !(global.PortfolioResearch && global.PortfolioResearch.isResearchSection && global.PortfolioResearch.isResearchSection(section));
+  }
+
+  /** Computes one canonical global ordering across built-in and custom sections. */
+  function normalizeGlobalSectionOrder(rawSectionOrder, rawBuiltInOrder, sectionsList, archivedKeys) {
+    const archivedSet = new Set(Array.isArray(archivedKeys) ? archivedKeys.filter((k) => typeof k === 'string') : []);
+    const allowedBuiltInKeys = new Set(DEFAULT_BUILTIN_SECTION_ORDER.map((id) => `builtin:${id}`));
+    const customSorted = [...(Array.isArray(sectionsList) ? sectionsList : [])]
+      .filter(isCustomSectionRecord)
+      .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) ||
+        String(a.title || '').localeCompare(String(b.title || '')));
+    const customIds = customSorted.map((s) => s.id);
+    const allowedCustomKeys = new Set(customIds.map((id) => `custom:${id}`));
+    const allowedKeys = new Set([...allowedBuiltInKeys, ...allowedCustomKeys]);
+    const builtInSeq = normalizeBuiltInSectionOrder(rawBuiltInOrder, archivedKeys).all;
+
+    const orderedValid = [];
+    const seen = new Set();
+    if (Array.isArray(rawSectionOrder)) {
+      rawSectionOrder.forEach((key) => {
+        if (typeof key === 'string' && allowedKeys.has(key) && !seen.has(key)) {
+          seen.add(key);
+          orderedValid.push(key);
+        }
+      });
+    }
+
+    if (!orderedValid.length) {
+      builtInSeq.forEach((bid) => {
+        const bkey = `builtin:${bid}`;
+        if (!seen.has(bkey)) {
+          seen.add(bkey);
+          orderedValid.push(bkey);
+        }
+        if (bid === 'research') {
+          customIds.forEach((cid) => {
+            const ckey = `custom:${cid}`;
+            if (!seen.has(ckey)) {
+              seen.add(ckey);
+              orderedValid.push(ckey);
+            }
+          });
+        }
+      });
+    } else {
+      builtInSeq.forEach((bid) => {
+        const bkey = `builtin:${bid}`;
+        if (!seen.has(bkey)) {
+          seen.add(bkey);
+          orderedValid.push(bkey);
+        }
+      });
+    }
+
+    const missingCustom = customIds.map((cid) => `custom:${cid}`).filter((ckey) => !seen.has(ckey));
+    if (missingCustom.length) {
+      let insertIdx = orderedValid.length;
+      let lastCustomIdx = -1;
+      let researchIdx = -1;
+      orderedValid.forEach((key, idx) => {
+        if (allowedCustomKeys.has(key) && !archivedSet.has(key)) lastCustomIdx = idx;
+        else if (key === 'builtin:research') researchIdx = idx;
+      });
+      if (lastCustomIdx >= 0) insertIdx = lastCustomIdx + 1;
+      else if (researchIdx >= 0) insertIdx = researchIdx + 1;
+      orderedValid.splice(insertIdx, 0, ...missingCustom);
+    }
+
+    const active = orderedValid.filter((key) => !archivedSet.has(key));
+    const archived = orderedValid.filter((key) => archivedSet.has(key));
+    const all = [...active, ...archived];
+    const activeIndexMap = new Map(active.map((key, idx) => [key, idx]));
+    return {
+      active,
+      archived,
+      all,
+      activeIndexMap,
+      builtIn: all.filter((k) => k.startsWith('builtin:')).map((k) => k.slice('builtin:'.length)),
+      custom: all.filter((k) => k.startsWith('custom:')).map((k) => k.slice('custom:'.length))
+    };
+  }
+
+  function computeMovedGlobalOrder(rawSectionOrder, rawBuiltInOrder, sectionsList, archivedKeys, targetKey, direction) {
+    const normalized = normalizeGlobalSectionOrder(rawSectionOrder, rawBuiltInOrder, sectionsList, archivedKeys);
+    const nextActive = computeMovedOrder(normalized.active, targetKey, direction);
+    if (!nextActive) return null;
+    const allKeys = [...nextActive, ...normalized.archived];
+    return {
+      sectionOrder: allKeys,
+      builtInSectionOrder: allKeys.filter((k) => k.startsWith('builtin:')).map((k) => k.slice('builtin:'.length)),
+      customSectionOrder: nextActive.filter((k) => k.startsWith('custom:')).map((k) => k.slice('custom:'.length)),
+      nextIndex: nextActive.indexOf(targetKey),
+      activeCount: nextActive.length
+    };
   }
 
   function resolveAssetUrl(asset, { preferOptimized = false } = {}) {
@@ -1504,6 +1608,7 @@
       if (remoteBundleCache) {
         remoteBundleCache.settings = {
           ...(remoteBundleCache.settings || { id: 'portfolio', ...(global.PortfolioDefaultSettings || {}) }),
+          sectionOrder: result.sectionOrder || (orderPayload && orderPayload.sectionOrder) || [],
           builtInSectionOrder: result.builtInSectionOrder || []
         };
         const rankMap = new Map((result.customSectionOrder || []).map((id, idx) => [id, idx]));
@@ -1657,6 +1762,8 @@
     DEFAULT_BUILTIN_SECTION_ORDER,
     formatSectionSerial,
     normalizeBuiltInSectionOrder,
+    normalizeGlobalSectionOrder,
+    computeMovedGlobalOrder,
     partitionCustomSections,
     computeMovedOrder,
     invalidateRemoteCache,

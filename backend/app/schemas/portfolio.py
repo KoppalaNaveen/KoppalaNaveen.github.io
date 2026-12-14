@@ -113,6 +113,7 @@ class ResumeMetadataPayload(BaseModel):
 
 
 class SectionOrderUpdateRequest(BaseModel):
+    sectionOrder: list[str] = Field(default_factory=list)
     builtInSectionOrder: list[str] = Field(default_factory=list)
     customSectionOrder: list[str] = Field(default_factory=list)
 

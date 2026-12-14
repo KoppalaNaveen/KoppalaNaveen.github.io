@@ -238,31 +238,67 @@ def test_section_ordering_persists_builtin_and_custom_and_preserves_archived(
     )
     assert bad_custom.status_code == 400
 
-    new_builtin_order = [
-        "hero", "projects", "about", "skills", "services", "research",
-        "experience", "education", "resume", "contact", "footer", "learning",
+    bad_key = client.put(
+        "/api/admin/sections/order",
+        headers=headers,
+        json={"sectionOrder": ["custom:does-not-exist"]},
+    )
+    assert bad_key.status_code == 400
+
+    # Default bundle places active Cerifications right after builtin:research (global pos 7, index 6)
+    initial_public = client.get("/api/portfolio").json()
+    assert initial_public["settings"]["sectionOrder"][:8] == [
+        "builtin:hero",
+        "builtin:about",
+        "builtin:skills",
+        "builtin:services",
+        "builtin:projects",
+        "builtin:research",
+        "custom:section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8",
+        "custom:sec-honors",
+    ]
+    assert initial_public["settings"]["sectionOrder"][-1] == "builtin:learning"
+
+    # Interleave custom sections around built-ins in unified global sectionOrder
+    new_global_order = [
+        "builtin:hero",
+        "builtin:projects",
+        "builtin:about",
+        "builtin:skills",
+        "builtin:services",
+        "custom:sec-honors",
+        "builtin:research",
+        "builtin:experience",
+        "custom:section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8",
+        "builtin:education",
+        "builtin:resume",
+        "builtin:contact",
+        "builtin:footer",
+        "builtin:learning",
+        "custom:sec-arch",
     ]
     reorder_res = client.put(
         "/api/admin/sections/order",
         headers=headers,
-        json={
-            "builtInSectionOrder": new_builtin_order,
-            "customSectionOrder": ["sec-honors", "section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8"],
-        },
+        json={"sectionOrder": new_global_order},
     )
     assert reorder_res.status_code == 200
     body = reorder_res.json()
+    assert body["sectionOrder"] == new_global_order
     assert body["builtInSectionOrder"][:3] == ["hero", "projects", "about"]
     assert body["builtInSectionOrder"][-1] == "learning"
     assert body["customSectionOrder"] == ["sec-honors", "section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8"]
 
     public_bundle = client.get("/api/portfolio").json()
-    assert public_bundle["settings"]["builtInSectionOrder"] == new_builtin_order
+    # Public excludes archived custom:sec-arch while keeping exact interleaved global active positions
+    assert public_bundle["settings"]["sectionOrder"][:13] == new_global_order[:13]
+    assert public_bundle["settings"]["sectionOrder"][13] == "builtin:learning"
     assert [s["id"] for s in public_bundle["sections"]] == [
         "sec-honors",
         "section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8",
     ]
     admin_bundle = client.get("/api/admin/portfolio", headers=headers).json()
+    assert admin_bundle["settings"]["sectionOrder"] == new_global_order
     archived_row = next(s for s in admin_bundle["sections"] if s["id"] == "sec-arch")
     assert archived_row["displayOrder"] >= 2
 

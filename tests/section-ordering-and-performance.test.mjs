@@ -11,7 +11,7 @@ function loadScript(relPath) {
   return fs.readFileSync(path.join(ROOT_DIR, relPath), 'utf8');
 }
 
-function createClassList() {
+function createClassList(owner) {
   const set = new Set();
   return {
     add: (...names) => names.forEach((n) => set.add(n)),
@@ -29,7 +29,7 @@ function createClassList() {
       else set.delete(name);
       return Boolean(force);
     },
-    contains: (name) => set.has(name),
+    contains: (name) => set.has(name) || (owner && String(owner.className || '').split(/\s+/).includes(name)),
     toArray: () => [...set]
   };
 }
@@ -77,7 +77,7 @@ function createMockElement(tagName = 'div', id = '') {
       return children.length;
     },
     parentElement: null,
-    classList: createClassList(),
+    classList: null,
     className: '',
     setAttribute(name, val) {
       const str = String(val);
@@ -193,6 +193,7 @@ function createMockElement(tagName = 'div', id = '') {
     showModal() { el.open = true; },
     close() { el.open = false; }
   };
+  el.classList = createClassList(el);
   return el;
 }
 
@@ -208,11 +209,12 @@ function createDomEnv(locationHref = 'https://koppalanaveen.github.io/admin.html
     body,
     documentElement: root,
     getElementById(id) {
-      if (!byId.has(id)) {
-        const node = createMockElement('div', id);
-        byId.set(id, node);
-      }
-      return byId.get(id);
+      if (byId.has(id)) return byId.get(id);
+      const found = root.querySelectorAll(`#${id}`)[0];
+      if (found) return found;
+      const node = createMockElement('div', id);
+      byId.set(id, node);
+      return node;
     },
     createElement(tag) {
       return createMockElement(tag);
@@ -296,42 +298,50 @@ function createDomEnv(locationHref = 'https://koppalanaveen.github.io/admin.html
   return { win, doc, byId };
 }
 
-test('PortfolioStore pure section ordering helpers enforce boundaries and isolate archived sections', () => {
+test('PortfolioStore global section ordering unifies built-in and custom sections and isolates archived items', () => {
   const { win } = createDomEnv();
   vm.runInNewContext(loadScript('portfolio-store.js'), win);
 
-  const normalized = win.PortfolioStore.normalizeBuiltInSectionOrder(
-    ['hero', 'projects', 'about', 'learning'],
-    ['builtin:learning']
-  );
-  assert.equal(normalized.active[0], 'hero');
-  assert.equal(normalized.active[1], 'projects');
-  assert.equal(normalized.active[2], 'about');
-  assert.ok(!normalized.active.includes('learning'));
-  assert.deepEqual([...normalized.archived], ['learning']);
-
-  assert.equal(win.PortfolioStore.computeMovedOrder(['hero', 'projects', 'about'], 'hero', -1), null);
-  assert.equal(win.PortfolioStore.computeMovedOrder(['hero', 'projects', 'about'], 'about', 1), null);
-  assert.deepEqual(
-    [...win.PortfolioStore.computeMovedOrder(['hero', 'projects', 'about'], 'projects', 1)],
-    ['hero', 'about', 'projects']
-  );
-  assert.equal(win.PortfolioStore.formatSectionSerial(0), '01');
-  assert.equal(win.PortfolioStore.formatSectionSerial(10), '11');
-
-  const partitioned = win.PortfolioStore.partitionCustomSections(
+  const global = win.PortfolioStore.normalizeGlobalSectionOrder(
+    null,
+    null,
     [
-      { id: 'c-arch', title: 'Archived', displayOrder: 0 },
-      { id: 'c-b', title: 'Beta', displayOrder: 2 },
-      { id: 'c-a', title: 'Alpha', displayOrder: 1 }
+      { id: 'section-cert', sectionKind: 'custom', title: 'Cerifications', displayOrder: 7 },
+      { id: 'sec-arch', sectionKind: 'custom', title: 'Old Archive', displayOrder: 0 }
     ],
-    ['custom:c-arch']
+    ['builtin:learning', 'custom:sec-arch']
   );
-  assert.deepEqual(partitioned.active.map((s) => s.id), ['c-a', 'c-b']);
-  assert.deepEqual(partitioned.archived.map((s) => s.id), ['c-arch']);
+
+  // Active order: 01 hero, 02 about, 03 skills, 04 services, 05 projects, 06 research, 07 Cerifications, 08 experience...
+  assert.equal(global.activeIndexMap.get('builtin:hero'), 0);
+  assert.equal(global.activeIndexMap.get('builtin:research'), 5);
+  assert.equal(global.activeIndexMap.get('custom:section-cert'), 6);
+  assert.equal(global.activeIndexMap.get('builtin:experience'), 7);
+  assert.equal(global.activeIndexMap.has('builtin:learning'), false);
+  assert.equal(global.activeIndexMap.has('custom:sec-arch'), false);
+  assert.equal(global.archived.length, 2);
+  assert.ok(global.archived.includes('builtin:learning') && global.archived.includes('custom:sec-arch'));
+
+  // Move Cerifications (pos 7) up -> pos 6 (swaps with builtin:research)
+  const movedUp = win.PortfolioStore.computeMovedGlobalOrder(
+    global.all,
+    global.builtIn,
+    [{ id: 'section-cert', sectionKind: 'custom', title: 'Cerifications', displayOrder: 7 }],
+    ['builtin:learning'],
+    'custom:section-cert',
+    -1
+  );
+  assert.equal(movedUp.nextIndex, 5);
+  assert.equal(movedUp.sectionOrder[5], 'custom:section-cert');
+  assert.equal(movedUp.sectionOrder[6], 'builtin:research');
+
+  // Boundaries
+  assert.equal(win.PortfolioStore.computeMovedOrder(['builtin:hero', 'custom:section-cert'], 'builtin:hero', -1), null);
+  assert.equal(win.PortfolioStore.computeMovedOrder(['builtin:hero', 'custom:section-cert'], 'custom:section-cert', 1), null);
+  assert.equal(win.PortfolioStore.formatSectionSerial(6), '07');
 });
 
-test('Admin built-in and custom section cards show serials, move boundaries, filter stability, and prevent duplicate reorder calls', async () => {
+test('Admin built-in and custom section cards display true global serial numbers, move across boundaries, and guard concurrent calls', async () => {
   const { win, doc } = createDomEnv('https://koppalanaveen.github.io/admin.html');
   const orderCalls = [];
   let releaseOrderSave = null;
@@ -340,16 +350,15 @@ test('Admin built-in and custom section cards show serials, move boundaries, fil
     projects: [],
     learningEntries: [],
     sections: [
-      { id: 'sec-1', sectionKind: 'custom', title: 'Cerifications', type: 'Certification', displayOrder: 0, published: true },
-      { id: 'sec-2', sectionKind: 'custom', title: 'Honors', type: 'Achievement', displayOrder: 1, published: false },
-      { id: 'sec-arch', sectionKind: 'custom', title: 'Old Archive', type: 'Custom', displayOrder: 2, published: true }
+      { id: 'sec-1', sectionKind: 'custom', title: 'Cerifications', type: 'Certification', displayOrder: 7, published: true },
+      { id: 'sec-2', sectionKind: 'custom', title: 'Honors', type: 'Achievement', displayOrder: 8, published: false },
+      { id: 'sec-arch', sectionKind: 'custom', title: 'Old Archive', type: 'Custom', displayOrder: 9, published: true }
     ],
     sectionEntries: [],
     settings: {
       id: 'portfolio',
       hiddenPortfolioSections: ['about'],
-      archivedPortfolioSections: ['builtin:learning', 'custom:sec-arch'],
-      builtInSectionOrder: ['hero', 'about', 'skills', 'services', 'projects', 'research', 'experience', 'education', 'resume', 'contact', 'footer', 'learning']
+      archivedPortfolioSections: ['builtin:learning', 'custom:sec-arch']
     },
     assets: {}
   };
@@ -373,8 +382,9 @@ test('Admin built-in and custom section cards show serials, move boundaries, fil
       const payload = JSON.parse(options.body);
       orderCalls.push(payload);
       await new Promise((resolve) => { releaseOrderSave = resolve; });
+      mockBundle.settings.sectionOrder = payload.sectionOrder;
       mockBundle.settings.builtInSectionOrder = payload.builtInSectionOrder;
-      const rank = new Map(payload.customSectionOrder.map((id, idx) => [id, idx]));
+      const rank = new Map((payload.customSectionOrder || []).map((id, idx) => [id, idx]));
       mockBundle.sections.forEach((sec) => {
         if (rank.has(sec.id)) sec.displayOrder = rank.get(sec.id);
       });
@@ -382,6 +392,7 @@ test('Admin built-in and custom section cards show serials, move boundaries, fil
         ok: true,
         status: 200,
         json: async () => ({
+          sectionOrder: payload.sectionOrder,
           builtInSectionOrder: payload.builtInSectionOrder,
           customSectionOrder: payload.customSectionOrder
         })
@@ -390,7 +401,6 @@ test('Admin built-in and custom section cards show serials, move boundaries, fil
     throw new Error(`Unexpected fetch: ${url}`);
   };
 
-  // Mount filter buttons & section containers
   const filtersHost = doc.getElementById('sectionViewFilters');
   for (const key of ['all', 'visible', 'invisible', 'archived']) {
     const btn = createMockElement('button');
@@ -414,69 +424,78 @@ test('Admin built-in and custom section cards show serials, move boundaries, fil
   assert.equal(builtInCards.length, 12);
   assert.equal(builtInCards[0].dataset.sectionId, 'hero');
   assert.equal(builtInCards[0].dataset.sectionSerial, '01');
+  assert.equal(builtInCards[5].dataset.sectionId, 'research');
+  assert.equal(builtInCards[5].dataset.sectionSerial, '06');
+  // Positions 07 (Cerifications) and 08 (Honors) are custom sections, so experience starts at 09!
+  assert.equal(builtInCards[6].dataset.sectionId, 'experience');
+  assert.equal(builtInCards[6].dataset.sectionSerial, '09');
   assert.equal(builtInCards[10].dataset.sectionId, 'footer');
-  assert.equal(builtInCards[10].dataset.sectionSerial, '11');
-  // Archived learning stays excluded from active numbering 01..11
+  assert.equal(builtInCards[10].dataset.sectionSerial, '13');
   assert.equal(builtInCards[11].dataset.sectionId, 'learning');
   assert.equal(builtInCards[11].dataset.sectionSerial, undefined);
 
-  // Boundary disabled checks on first/last active built-in cards
-  const firstMoveBtns = builtInCards[0].querySelectorAll('.section-move-btn');
-  assert.equal(firstMoveBtns[0].disabled, true);
-  assert.equal(firstMoveBtns[1].disabled, false);
-  const lastActiveMoveBtns = builtInCards[10].querySelectorAll('.section-move-btn');
-  assert.equal(lastActiveMoveBtns[0].disabled, false);
-  assert.equal(lastActiveMoveBtns[1].disabled, true);
+  // Custom sections MUST start at global position 07, NOT 01!
+  const customCardsBefore = doc.getElementById('managedSections').children;
+  assert.equal(customCardsBefore[0].dataset.sectionId, 'sec-1');
+  assert.equal(customCardsBefore[0].dataset.sectionSerial, '07');
+  assert.equal(customCardsBefore[1].dataset.sectionId, 'sec-2');
+  assert.equal(customCardsBefore[1].dataset.sectionSerial, '08');
+  assert.equal(customCardsBefore[2].dataset.sectionId, 'sec-arch');
+  assert.equal(customCardsBefore[2].dataset.sectionSerial, undefined);
 
-  // Click Move Down on 01 (hero) twice rapidly while save is pending -> only 1 API request!
-  firstMoveBtns[1].click();
-  firstMoveBtns[1].click();
+  // Boundary checks: hero (01) cannot move up; footer (13) cannot move down; Cerifications (07) can move BOTH up and down
+  assert.equal(builtInCards[0].querySelectorAll('.section-move-btn')[0].disabled, true);
+  assert.equal(builtInCards[10].querySelectorAll('.section-move-btn')[1].disabled, true);
+  const certMoveBtns = customCardsBefore[0].querySelectorAll('.section-move-btn');
+  assert.equal(certMoveBtns[0].disabled, false);
+  assert.equal(certMoveBtns[1].disabled, false);
+
+  // Move Cerifications (07) UP twice rapidly -> only 1 API call; swaps with Research (06)!
+  certMoveBtns[0].click();
+  certMoveBtns[0].click();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(orderCalls.length, 1);
-  assert.equal(orderCalls[0].builtInSectionOrder[0], 'about');
-  assert.equal(orderCalls[0].builtInSectionOrder[1], 'hero');
+  assert.equal(orderCalls[0].sectionOrder[5], 'custom:sec-1');
+  assert.equal(orderCalls[0].sectionOrder[6], 'builtin:research');
 
   releaseOrderSave();
   await new Promise((r) => setTimeout(r, 30));
 
-  const reorderedBuiltIns = doc.getElementById('portfolioSectionCards').children;
-  assert.equal(reorderedBuiltIns[0].dataset.sectionId, 'about');
-  assert.equal(reorderedBuiltIns[0].dataset.sectionSerial, '01');
-  assert.equal(reorderedBuiltIns[1].dataset.sectionId, 'hero');
-  assert.equal(reorderedBuiltIns[1].dataset.sectionSerial, '02');
+  // Verify BOTH built-in and custom cards updated global serials immediately!
+  const builtInsAfterCertUp = doc.getElementById('portfolioSectionCards').children;
+  const customAfterCertUp = doc.getElementById('managedSections').children;
+  assert.equal(customAfterCertUp[0].dataset.sectionId, 'sec-1');
+  assert.equal(customAfterCertUp[0].dataset.sectionSerial, '06');
+  assert.equal(builtInsAfterCertUp[5].dataset.sectionId, 'research');
+  assert.equal(builtInsAfterCertUp[5].dataset.sectionSerial, '07');
+  assert.equal(customAfterCertUp[1].dataset.sectionId, 'sec-2');
+  assert.equal(customAfterCertUp[1].dataset.sectionSerial, '08');
+  assert.equal(builtInsAfterCertUp[6].dataset.sectionId, 'experience');
+  assert.equal(builtInsAfterCertUp[6].dataset.sectionSerial, '09');
 
-  // Reorder custom section Cerifications (01) down past Honors (02)
-  const customCardsBefore = doc.getElementById('managedSections').children;
-  assert.equal(customCardsBefore[0].dataset.sectionSerial, '01');
-  assert.equal(customCardsBefore[1].dataset.sectionSerial, '02');
-  assert.equal(customCardsBefore[2].dataset.sectionSerial, undefined);
-  const customMoveDown = customCardsBefore[0].querySelectorAll('.section-move-btn')[1];
-  customMoveDown.click();
+  // Now move Research (07) DOWN -> swaps with Honors (08) so Honors becomes 07 and Research becomes 08!
+  builtInsAfterCertUp[5].querySelectorAll('.section-move-btn')[1].click();
   await new Promise((r) => setTimeout(r, 10));
   releaseOrderSave();
   await new Promise((r) => setTimeout(r, 30));
 
-  const customCardsAfter = doc.getElementById('managedSections').children;
-  assert.equal(customCardsAfter[0].dataset.sectionId, 'sec-2');
-  assert.equal(customCardsAfter[0].dataset.sectionSerial, '01');
-  assert.equal(customCardsAfter[1].dataset.sectionId, 'sec-1');
-  assert.equal(customCardsAfter[1].dataset.sectionSerial, '02');
+  const builtInsAfterResDown = doc.getElementById('portfolioSectionCards').children;
+  const customAfterResDown = doc.getElementById('managedSections').children;
+  assert.equal(customAfterResDown[1].dataset.sectionId, 'sec-2');
+  assert.equal(customAfterResDown[1].dataset.sectionSerial, '07');
+  assert.equal(builtInsAfterResDown[5].dataset.sectionId, 'research');
+  assert.equal(builtInsAfterResDown[5].dataset.sectionSerial, '08');
 
-  // Switch filter to Visible Sections -> sec-1 (position 02) keeps serial 02 cleanly
-  win.PortfolioSectionsAdmin.refreshFilters();
-  const filterInvisibleBtn = filtersHost.children[2];
-  await filterInvisibleBtn.click();
-  const visibleHonors = doc.getElementById('managedSections').children[0];
-  assert.equal(visibleHonors.dataset.sectionSerial, '01');
-  const heroCard = doc.getElementById('portfolioSectionCards').children[1];
-  assert.equal(heroCard.dataset.sectionSerial, '02');
+  // Filtering preserves true global serials (Invisible keeps Honors at 07 and About at 02)
+  await filtersHost.children[2].click();
+  assert.equal(customAfterResDown[1].dataset.sectionSerial, '07');
+  assert.equal(builtInsAfterResDown[1].dataset.sectionSerial, '02');
 });
 
-test('Public portfolio applies saved section order, deduplicates bundle fetch, uses no-cache, and prioritizes optimized profile photo', async () => {
+test('Public portfolio applies unified global order across built-in and custom sections, deduplicates bundle fetch, uses no-cache, and prioritizes optimized profile photo', async () => {
   const { win, doc } = createDomEnv('https://koppalanaveen.github.io/');
   let apiPortfolioRequests = [];
 
-  // Build real #mainContent children in default index.html order
   const main = doc.getElementById('mainContent');
   for (const [id, eyebrowText] of [
     ['home', null],
@@ -508,17 +527,34 @@ test('Public portfolio applies saved section order, deduplicates bundle fetch, u
   }
   doc.body.append(main);
 
+  // Move sec-1 (Cerifications) BEFORE research (06) and sec-2 AFTER experience in unified sectionOrder!
   const remoteBundle = {
     projects: [],
     learningEntries: [],
     sections: [
-      { id: 'sec-2', sectionKind: 'custom', title: 'Honors', type: 'Achievement', displayOrder: 0, published: true },
-      { id: 'sec-1', sectionKind: 'custom', title: 'Cerifications', type: 'Certification', displayOrder: 1, published: true }
+      { id: 'sec-1', sectionKind: 'custom', title: 'Cerifications', type: 'Certification', displayOrder: 0, published: true },
+      { id: 'sec-2', sectionKind: 'custom', title: 'Honors', type: 'Achievement', displayOrder: 1, published: true }
     ],
     sectionEntries: [],
     settings: {
       id: 'portfolio',
-      builtInSectionOrder: ['hero', 'projects', 'about', 'skills', 'services', 'research', 'experience', 'education', 'resume', 'contact', 'footer', 'learning']
+      archivedPortfolioSections: ['builtin:learning'],
+      sectionOrder: [
+        'builtin:hero',
+        'builtin:projects',
+        'builtin:about',
+        'builtin:skills',
+        'builtin:services',
+        'custom:sec-1',
+        'builtin:research',
+        'builtin:experience',
+        'custom:sec-2',
+        'builtin:education',
+        'builtin:resume',
+        'builtin:contact',
+        'builtin:footer',
+        'builtin:learning'
+      ]
     },
     profilePhotoId: 'profile-1',
     contactPhotoId: null,
@@ -555,25 +591,31 @@ test('Public portfolio applies saved section order, deduplicates bundle fetch, u
   vm.runInNewContext(loadScript('portfolio-public.js'), win);
   await new Promise((r) => setTimeout(r, 40));
 
-  // Verify zero duplicate /api/portfolio requests on initial boot and no-cache conditional header mode
   assert.equal(apiPortfolioRequests.length, 1);
   assert.equal(apiPortfolioRequests[0].cache, 'no-cache');
 
-  // Verify DOM section order updated to ['home', 'projects', 'about', ...]
+  // Verify exact unified DOM order in #mainContent matches Admin global order
   const orderedIds = main.children.map((el) => el.id);
-  assert.deepEqual(orderedIds.slice(0, 6), ['home', 'projects', 'about', 'skills', 'services', 'dynamicSectionsMount']);
+  assert.deepEqual(orderedIds.slice(0, 10), [
+    'home',
+    'projects',
+    'about',
+    'skills',
+    'services',
+    'portfolio-section-sec-1',
+    'dynamicSectionsMount',
+    'academicProfilesMount',
+    'experience',
+    'portfolio-section-sec-2'
+  ]);
 
-  // Verify custom sections rendered inside dynamicSectionsMount in backend saved order
-  const dynamicChildren = doc.getElementById('dynamicSectionsMount').children.map(
-    (c) => c.dataset.sectionId || c.dataset.builtinSection
-  );
-  assert.deepEqual(dynamicChildren, ['sec-2', 'sec-1', 'research']);
-
-  // Verify dynamic section numbering matches new order (Projects became 01, About became 02)
+  // Verify dynamic public section eyebrow numbering matches exact interleaved global order
   assert.equal(doc.getElementById('projects').querySelector('.eyebrow').textContent, '01 / SELECTED WORK');
   assert.equal(doc.getElementById('about').querySelector('.eyebrow').textContent, '02 / ABOUT');
+  assert.equal(doc.getElementById('portfolio-section-sec-1').querySelector('.eyebrow').textContent, '05 / CERTIFICATION');
+  assert.equal(doc.getElementById('experience').querySelector('.eyebrow').textContent, '07 / EXPERIENCE');
+  assert.equal(doc.getElementById('portfolio-section-sec-2').querySelector('.eyebrow').textContent, '08 / ACHIEVEMENT');
 
-  // Verify profile photo prefers optimized WebP variant, sets eager high priority, and injects preload hint
   const heroImg = doc.getElementById('profilePhoto');
   assert.equal(heroImg.src, 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/display.webp');
   assert.equal(heroImg.fetchPriority, 'high');
@@ -582,7 +624,6 @@ test('Public portfolio applies saved section order, deduplicates bundle fetch, u
   assert.ok(preloadLink);
   assert.equal(preloadLink.href, heroImg.src);
 
-  // If optimized variant errors, cleanly fall back to preserved original url
   await heroImg.dispatchEvent({ type: 'error' });
   assert.equal(heroImg.src, 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/orig.jpg');
 });

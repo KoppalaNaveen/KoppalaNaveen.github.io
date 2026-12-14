@@ -759,61 +759,77 @@
     };
 
     async function moveBuiltInSection(sectionId, sectionTitle, direction) {
-      if (reorderingSections || saving) return;
+      if (reorderingSections || saving || window.__portfolioSectionReorderInFlight) return;
       reorderingSections = true;
+      window.__portfolioSectionReorderInFlight = true;
       document.querySelectorAll('#sectionsPanel .section-move-btn').forEach((btn) => {
         btn.disabled = true;
       });
       try {
         const latestSettings = (await PortfolioStore.getPortfolioSettings()) || settings;
+        const latestSections = await PortfolioStore.listSections();
         const latestArchived = Array.isArray(latestSettings.archivedPortfolioSections)
           ? latestSettings.archivedPortfolioSections
           : [];
-        const latestNormalized = PortfolioStore.normalizeBuiltInSectionOrder(
+        const moved = PortfolioStore.computeMovedGlobalOrder(
+          latestSettings.sectionOrder,
           latestSettings.builtInSectionOrder,
-          latestArchived
+          latestSections,
+          latestArchived,
+          `builtin:${sectionId}`,
+          direction
         );
-        const nextActive = PortfolioStore.computeMovedOrder(latestNormalized.active, sectionId, direction);
-        if (!nextActive) return;
+        if (!moved) return;
 
-        const latestSections = await PortfolioStore.listSections();
-        const customCatalog = latestSections.filter((s) =>
-          s && (s.sectionKind === 'custom' || (!s.sectionKind && !(window.PortfolioResearch && window.PortfolioResearch.isResearchSection(s))))
-        );
-        const partitionedCustom = PortfolioStore.partitionCustomSections(customCatalog, latestArchived);
-        const nextBuiltInAll = [...nextActive, ...latestNormalized.archived];
         const saved = await PortfolioStore.saveSectionOrder({
-          builtInSectionOrder: nextBuiltInAll,
-          customSectionOrder: partitionedCustom.active.map((s) => s.id)
+          sectionOrder: moved.sectionOrder,
+          builtInSectionOrder: moved.builtInSectionOrder,
+          customSectionOrder: moved.customSectionOrder
         });
-        settings.builtInSectionOrder = (saved && saved.builtInSectionOrder) || nextBuiltInAll;
-        const nextIndex = nextActive.indexOf(sectionId);
-        const serialText = PortfolioStore.formatSectionSerial(nextIndex);
+        settings.sectionOrder = (saved && saved.sectionOrder) || moved.sectionOrder;
+        settings.builtInSectionOrder = (saved && saved.builtInSectionOrder) || moved.builtInSectionOrder;
+        const serialText = PortfolioStore.formatSectionSerial(moved.nextIndex);
         await renderPortfolioSections();
-        showSectionToast(`“${sectionTitle}” moved to position ${serialText}.`, false);
+        if (window.PortfolioSectionsAdmin && window.PortfolioSectionsAdmin.refreshSections) {
+          await window.PortfolioSectionsAdmin.refreshSections();
+        }
+        showSectionToast(`“${sectionTitle}” moved to global position ${serialText}.`, false);
       } catch (failure) {
         await renderPortfolioSections().catch(() => null);
         showSectionToast((failure && failure.message) || 'Could not reorder portfolio sections.', true);
       } finally {
         reorderingSections = false;
+        window.__portfolioSectionReorderInFlight = false;
+        document.querySelectorAll('#sectionsPanel .section-move-btn').forEach((btn) => {
+          btn.disabled = false;
+        });
       }
     }
 
-    const normalizedOrder = PortfolioStore.normalizeBuiltInSectionOrder(
+    const globalOrder = PortfolioStore.normalizeGlobalSectionOrder(
+      profile.sectionOrder,
       profile.builtInSectionOrder,
+      sections,
       profile.archivedPortfolioSections
     );
     const byId = new Map(publicSections.map((sec) => [sec.id, sec]));
-    const activeBuiltIn = normalizedOrder.active.map((id) => byId.get(id)).filter(Boolean);
-    const archivedBuiltIn = normalizedOrder.archived.map((id) => byId.get(id)).filter(Boolean);
-    const activeIndexMap = new Map(activeBuiltIn.map((sec, idx) => [sec.id, idx]));
+    const activeBuiltIn = globalOrder.active
+      .filter((key) => key.startsWith('builtin:'))
+      .map((key) => byId.get(key.slice('builtin:'.length)))
+      .filter(Boolean);
+    const archivedBuiltIn = globalOrder.archived
+      .filter((key) => key.startsWith('builtin:'))
+      .map((key) => byId.get(key.slice('builtin:'.length)))
+      .filter(Boolean);
+    const totalGlobalActive = globalOrder.active.length;
 
     mount.replaceChildren();
     [...activeBuiltIn, ...archivedBuiltIn].forEach((section) => {
       const archived = archivedSections.has(`builtin:${section.id}`);
-      const activeIndex = activeIndexMap.get(section.id);
-      const serialLabel = !archived && activeIndex !== undefined
-        ? PortfolioStore.formatSectionSerial(activeIndex)
+      const globalKey = `builtin:${section.id}`;
+      const globalActiveIndex = globalOrder.activeIndexMap.get(globalKey);
+      const serialLabel = !archived && globalActiveIndex !== undefined
+        ? PortfolioStore.formatSectionSerial(globalActiveIndex)
         : '';
       const card = sectionCard(
         section.id,
@@ -833,7 +849,7 @@
       if (!archived) {
         const upBtn = element('button', 'button button-secondary section-move-btn', '↑ Move Up');
         upBtn.type = 'button';
-        upBtn.disabled = reorderingSections || activeIndex === 0;
+        upBtn.disabled = reorderingSections || Boolean(window.__portfolioSectionReorderInFlight) || globalActiveIndex === 0;
         upBtn.setAttribute('aria-label', `Move ${section.title} up`);
         upBtn.addEventListener('click', (event) => {
           event.stopPropagation();
@@ -842,7 +858,7 @@
 
         const downBtn = element('button', 'button button-secondary section-move-btn', '↓ Move Down');
         downBtn.type = 'button';
-        downBtn.disabled = reorderingSections || activeIndex === activeBuiltIn.length - 1;
+        downBtn.disabled = reorderingSections || Boolean(window.__portfolioSectionReorderInFlight) || globalActiveIndex === totalGlobalActive - 1;
         downBtn.setAttribute('aria-label', `Move ${section.title} down`);
         downBtn.addEventListener('click', (event) => {
           event.stopPropagation();

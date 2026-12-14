@@ -414,38 +414,38 @@
   }
 
   async function reorderCustomSection(sectionId, sectionTitle, direction) {
-    if (reorderingCustomSections) return;
+    if (reorderingCustomSections || window.__portfolioSectionReorderInFlight) return;
     reorderingCustomSections = true;
+    window.__portfolioSectionReorderInFlight = true;
     document.querySelectorAll('#sectionsPanel .section-move-btn').forEach((btn) => {
       btn.disabled = true;
     });
     try {
       const latestSettings = (await PortfolioStore.getPortfolioSettings()) || settings;
       const latestSections = await PortfolioStore.listSections();
-      const customList = latestSections.filter(isCustomSection);
       const archivedKeys = latestSettings.archivedPortfolioSections || [];
-      const partitioned = PortfolioStore.partitionCustomSections(customList, archivedKeys);
-      const nextActiveIds = PortfolioStore.computeMovedOrder(
-        partitioned.active.map((sec) => sec.id),
-        sectionId,
+      const moved = PortfolioStore.computeMovedGlobalOrder(
+        latestSettings.sectionOrder,
+        latestSettings.builtInSectionOrder,
+        latestSections,
+        archivedKeys,
+        `custom:${sectionId}`,
         direction
       );
-      if (!nextActiveIds) return;
+      if (!moved) return;
 
-      const normalizedBuiltin = PortfolioStore.normalizeBuiltInSectionOrder(
-        latestSettings.builtInSectionOrder,
-        archivedKeys
-      );
       await PortfolioStore.saveSectionOrder({
-        builtInSectionOrder: normalizedBuiltin.all,
-        customSectionOrder: nextActiveIds
+        sectionOrder: moved.sectionOrder,
+        builtInSectionOrder: moved.builtInSectionOrder,
+        customSectionOrder: moved.customSectionOrder
       });
       await refreshData();
       if (window.PortfolioContentAdmin) await window.PortfolioContentAdmin.refreshSections();
-      const serialText = PortfolioStore.formatSectionSerial(nextActiveIds.indexOf(sectionId));
-      notify(`“${sectionTitle}” moved to custom section position ${serialText}.`, false);
+      const serialText = PortfolioStore.formatSectionSerial(moved.nextIndex);
+      notify(`“${sectionTitle}” moved to global position ${serialText}.`, false);
     } finally {
       reorderingCustomSections = false;
+      window.__portfolioSectionReorderInFlight = false;
       document.querySelectorAll('#sectionsPanel .section-move-btn').forEach((btn) => {
         btn.disabled = false;
       });
@@ -458,19 +458,26 @@
     const customSections = sections.filter(isCustomSection);
     const summary = document.getElementById('customSectionsSummary');
     if (summary) {
-      summary.textContent = `${customSections.length} custom section${customSections.length === 1 ? '' : 's'} · Built-in portfolio sections are managed separately.`;
+      summary.textContent = `${customSections.length} custom section${customSections.length === 1 ? '' : 's'} · Numbered by global live portfolio position.`;
     }
     if (!customSections.length) {
       container.append(element('p', 'management-empty', 'No custom sections have been created yet. Use “+ Add New Section” to create one.'));
       return;
     }
-    const partitioned = PortfolioStore.partitionCustomSections(
-      customSections,
+    const globalOrder = PortfolioStore.normalizeGlobalSectionOrder(
+      settings.sectionOrder,
+      settings.builtInSectionOrder,
+      sections,
       settings.archivedPortfolioSections || []
     );
-    const activeIndexMap = new Map(partitioned.active.map((sec, idx) => [sec.id, idx]));
+    const byId = new Map(customSections.map((sec) => [sec.id, sec]));
+    const orderedCustom = globalOrder.all
+      .filter((key) => key.startsWith('custom:'))
+      .map((key) => byId.get(key.slice('custom:'.length)))
+      .filter(Boolean);
+    const totalGlobalActive = globalOrder.active.length;
 
-    partitioned.all.forEach((section) => {
+    orderedCustom.forEach((section) => {
       const sectionEntries = entries.filter((entry) => entry.sectionId === section.id);
       const referencedAssetIds = new Set();
       if (section.coverAssetId) referencedAssetIds.add(section.coverAssetId);
@@ -496,26 +503,26 @@
       if (assetNames.length) details.push(`Available assets: ${assetNames.join(', ')}`);
       if (missingAssets) details.push(`${missingAssets} referenced asset${missingAssets === 1 ? '' : 's'} unavailable.`);
       const state = getSectionState('custom', section.id, section);
-      const activeIndex = activeIndexMap.get(section.id);
-      const serialLabel = !state.archived && activeIndex !== undefined
-        ? PortfolioStore.formatSectionSerial(activeIndex)
+      const globalActiveIndex = globalOrder.activeIndexMap.get(`custom:${section.id}`);
+      const serialLabel = !state.archived && globalActiveIndex !== undefined
+        ? PortfolioStore.formatSectionSerial(globalActiveIndex)
         : '';
       const row = makeRecord(container, section.title,
-        `${section.type} · ${state.status} · ${sectionEntries.length} entr${sectionEntries.length === 1 ? 'y' : 'ies'} (${sectionEntries.filter((entry) => entry.published === true).length} published) · Order ${serialLabel || section.displayOrder} · ${availableAssets.length} asset${availableAssets.length === 1 ? '' : 's'} available`,
+        `${section.type} · ${state.status} · ${sectionEntries.length} entr${sectionEntries.length === 1 ? 'y' : 'ies'} (${sectionEntries.filter((entry) => entry.published === true).length} published) · Global Order ${serialLabel || 'Archived'} · ${availableAssets.length} asset${availableAssets.length === 1 ? '' : 's'} available`,
         [
           ...(!state.archived
             ? [
                 {
                   label: '↑ Move Up',
                   className: 'section-move-btn',
-                  disabled: reorderingCustomSections || activeIndex === 0,
+                  disabled: reorderingCustomSections || Boolean(window.__portfolioSectionReorderInFlight) || globalActiveIndex === 0,
                   ariaLabel: `Move ${section.title} up`,
                   action: async () => reorderCustomSection(section.id, section.title, -1)
                 },
                 {
                   label: '↓ Move Down',
                   className: 'section-move-btn',
-                  disabled: reorderingCustomSections || activeIndex === partitioned.active.length - 1,
+                  disabled: reorderingCustomSections || Boolean(window.__portfolioSectionReorderInFlight) || globalActiveIndex === totalGlobalActive - 1,
                   ariaLabel: `Move ${section.title} down`,
                   action: async () => reorderCustomSection(section.id, section.title, 1)
                 }
@@ -1181,6 +1188,7 @@
   });
 
   window.PortfolioSectionsAdmin = Object.freeze({
+    refreshSections: refreshData,
     refreshFilters: () => {
       updateSectionFilterCounts();
       applySectionFilter();
