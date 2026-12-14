@@ -143,8 +143,11 @@
     currentPreview.src = currentPreviewUrl;
     currentPreview.hidden = false;
     downloadLink.href = currentPreviewUrl;
-    downloadLink.download = metadata.filename;
+    downloadLink.download = metadata.filename || 'resume.pdf';
     downloadLink.hidden = false;
+    if (PortfolioStore.bindCrossOriginDownload) {
+      PortfolioStore.bindCrossOriginDownload(downloadLink);
+    }
     showStatus('', false);
   }
 

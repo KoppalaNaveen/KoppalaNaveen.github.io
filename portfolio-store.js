@@ -821,6 +821,99 @@
     }
   }
 
+  /** Reads binary bytes and MIME type from either a local Blob or a remote HTTPS asset URL. */
+  async function readAssetBinary(asset) {
+    if (!asset) {
+      throw new Error('Asset record is missing binary data for restore.');
+    }
+    if (asset.blob instanceof Blob) {
+      const bytes = new Uint8Array(await asset.blob.arrayBuffer());
+      return {
+        bytes,
+        type: asset.type || asset.blob.type || 'application/octet-stream'
+      };
+    }
+    const remoteUrl = typeof asset.url === 'string' ? asset.url.trim() : '';
+    if (/^https?:\/\//i.test(remoteUrl)) {
+      const response = await fetch(remoteUrl);
+      if (!response.ok) {
+        throw new Error(`Could not fetch remote asset "${asset.name || asset.id}" (${response.status}).`);
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const headerType = (response.headers && response.headers.get && response.headers.get('content-type')) || '';
+      const resolvedType = asset.type || headerType.split(';')[0].trim() || 'application/octet-stream';
+      return { bytes, type: resolvedType };
+    }
+    throw new Error(`Asset "${asset.name || asset.id || 'unknown'}" has no binary source for restore.`);
+  }
+
+  /** Triggers a browser file save for a remote HTTPS asset URL via a same-origin Blob URL. */
+  async function downloadAssetFromUrl(url, filename) {
+    const cleanUrl = typeof url === 'string' ? url.trim() : '';
+    if (!/^(https?:|blob:)/i.test(cleanUrl)) return;
+    const targetName = (typeof filename === 'string' && filename.trim()) || 'download';
+
+    const triggerBlobOrUrl = (href) => {
+      const tempLink = document.createElement('a');
+      tempLink.href = href;
+      tempLink.download = targetName;
+      tempLink.hidden = true;
+      document.body.append(tempLink);
+      tempLink.click();
+      tempLink.remove();
+    };
+
+    if (cleanUrl.startsWith('blob:')) {
+      triggerBlobOrUrl(cleanUrl);
+      return;
+    }
+
+    try {
+      const response = await fetch(cleanUrl);
+      if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        triggerBlobOrUrl(objectUrl);
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      }
+    } catch {
+      if (global.open) {
+        global.open(cleanUrl, '_blank', 'noopener,noreferrer');
+      }
+    }
+  }
+
+  /** Attaches a cross-origin download handler once to an anchor element preserving native href/download attributes. */
+  function bindCrossOriginDownload(anchor) {
+    if (!anchor || (anchor.dataset && anchor.dataset.crossOriginDownloadBound === 'true')) return;
+    if (anchor.dataset) anchor.dataset.crossOriginDownloadBound = 'true';
+    anchor.addEventListener('click', async (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const href = anchor.getAttribute('href') || '';
+      if (!/^https?:\/\//i.test(href)) return;
+      try {
+        const parsed = new URL(href, global.location ? global.location.href : undefined);
+        if (global.location && parsed.origin === global.location.origin) return;
+      } catch {
+        return;
+      }
+      event.preventDefault();
+      if (anchor.dataset && anchor.dataset.downloading === 'true') return;
+      if (anchor.dataset) anchor.dataset.downloading = 'true';
+      anchor.setAttribute('aria-busy', 'true');
+      try {
+        await downloadAssetFromUrl(href, anchor.getAttribute('download') || 'resume.pdf');
+      } finally {
+        if (anchor.dataset) delete anchor.dataset.downloading;
+        anchor.removeAttribute('aria-busy');
+      }
+    });
+  }
+
   let remoteBundleCache = null;
   let remoteBundleMode = null; // 'public' | 'admin'
   let remoteBundlePromise = null;
@@ -1327,7 +1420,7 @@
         research: global.PortfolioResearch ? global.PortfolioResearch.createManifest(sections || [], sectionEntries || []) : { sectionIds: [], entryIds: [] },
         settings: settings || {},
         assets: await Promise.all((assets || []).map(async (asset) => {
-          const bytes = new Uint8Array(await asset.blob.arrayBuffer());
+          const { bytes, type } = await readAssetBinary(asset);
           let binary = '';
           const chunk = 0x8000;
           for (let i = 0; i < bytes.length; i += chunk) {
@@ -1337,7 +1430,7 @@
             id: asset.id,
             ownerId: asset.ownerId || null,
             name: asset.name || 'asset',
-            type: asset.type,
+            type,
             role: asset.role || 'project-image',
             data: btoa(binary)
           };
@@ -1406,6 +1499,8 @@
     replaceAllData: delegate('replaceAllData'),
     resolveAssetUrl,
     revokeAssetUrl,
+    downloadAssetFromUrl,
+    bindCrossOriginDownload,
     invalidateRemoteCache,
     exportLocalIndexedDbSnapshot,
     migrateBackupToBackend

@@ -2,11 +2,8 @@
   const SESSION_STORAGE_KEY = 'portfolio-central-auth-session';
   const DEV_OVERRIDE_KEY = 'portfolio-dev-api-base-url';
 
-  // Set API_BASE_URL to your deployed Render FastAPI origin (for example:
-  // 'https://koppala-naveen-portfolio-api.onrender.com') ONLY after deploying the backend,
-  // running database migrations, verifying Brevo SMTP, and completing data migration.
-  // Leaving API_BASE_URL empty keeps the live GitHub Pages site untouched.
-  const API_BASE_URL = '';
+  // Production Render FastAPI origin used on https://koppalanaveen.github.io.
+  const API_BASE_URL = 'https://koppala-naveen-portfolio-api.onrender.com';
 
   // Local development API origin used ONLY when running on localhost / 127.0.0.1.
   const LOCAL_DEV_API_BASE_URL = 'http://127.0.0.1:8000';

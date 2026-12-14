@@ -194,6 +194,9 @@
       downloadLink.href = publicResumeUrl;
       downloadLink.download = metadata.filename || 'resume.pdf';
       downloadLink.hidden = false;
+      if (window.PortfolioStore && window.PortfolioStore.bindCrossOriginDownload) {
+        window.PortfolioStore.bindCrossOriginDownload(downloadLink);
+      }
     }
     if (unavailable) unavailable.hidden = true;
     if (fallbackMessage) {
@@ -1493,9 +1496,12 @@
   }
 
   async function updateFaviconFromAsset(asset) {
+    const remoteUrl = asset && typeof asset.url === 'string' ? asset.url.trim() : '';
     const cacheKey = asset && asset.blob instanceof Blob
       ? `asset:${asset.id}:${asset.blob.size}`
-      : 'fallback:KN';
+      : (/^https?:\/\//i.test(remoteUrl)
+        ? `asset:${asset.id || ''}:${remoteUrl}`
+        : 'fallback:KN');
     if (cacheKey === lastFaviconCacheKey) return;
     const token = ++faviconRenderToken;
     let source = null;
