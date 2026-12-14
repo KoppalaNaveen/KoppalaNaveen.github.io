@@ -173,6 +173,12 @@ function createBaseWindowContext({ locationHref = 'https://koppalanaveen.github.
   const doc = {
     head: {
       children: headChildren,
+      querySelector(sel) {
+        if (sel === 'link[data-dynamic-profile-preload="true"]') {
+          return headChildren.find((n) => n.dataset && n.dataset.dynamicProfilePreload === 'true') || null;
+        }
+        return null;
+      },
       querySelectorAll() {
         return [...headChildren];
       },

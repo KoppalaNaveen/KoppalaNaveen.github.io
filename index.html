@@ -9,6 +9,8 @@
   <link id="portfolioFaviconSvg" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23111827'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='system-ui,sans-serif' font-size='26' font-weight='800'%3EKN%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://koppala-naveen-portfolio-api.onrender.com" crossorigin />
+  <link rel="preconnect" href="https://grrqkqdsrgzentgwocym.supabase.co" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=contact-circular-1" />
   <link rel="stylesheet" href="public-redesign.css?v=contact-circular-1" />
@@ -80,7 +82,7 @@
             <div class="hero-orbital hero-orbital-inner" aria-hidden="true"></div>
             <div class="profile-stage-core">
               <div class="profile-monogram" id="profilePlaceholder">KN</div>
-              <img class="profile-photo" id="profilePhoto" alt="Profile photo of Koppala Naveen" hidden />
+              <img class="profile-photo" id="profilePhoto" alt="Profile photo of Koppala Naveen" width="260" height="260" decoding="async" fetchpriority="high" hidden />
             </div>
             <div class="profile-caption-bar">
               <span class="profile-caption-dot" aria-hidden="true"></span>
@@ -302,7 +304,7 @@
               <div class="contact-profile-orbit contact-profile-orbit-inner" aria-hidden="true"></div>
               <div class="contact-profile-image">
                 <span class="contact-profile-placeholder" id="contactProfilePlaceholder" aria-hidden="true">KN</span>
-                <img id="contactProfilePhoto" alt="" hidden />
+                <img id="contactProfilePhoto" alt="" width="355" height="255" loading="lazy" decoding="async" hidden />
               </div>
             </div>
             <div class="contact-profile-summary">
@@ -323,7 +325,7 @@
       <div class="footer-brand-col">
         <a class="brand footer-brand" href="#home" aria-label="Koppala Naveen home">
           <span class="footer-brand-avatar" id="footerBrandAvatar" aria-hidden="true">
-            <img class="footer-brand-photo" id="footerProfilePhoto" alt="" hidden />
+            <img class="footer-brand-photo" id="footerProfilePhoto" alt="" width="32" height="32" loading="lazy" decoding="async" hidden />
             <span class="brand-mark footer-brand-fallback" id="footerBrandFallback">KN</span>
           </span>
           <span class="brand-wordmark"><span data-profile-name>Koppala Naveen</span><span class="brand-dot">.</span></span>
@@ -386,13 +388,13 @@
     </footer>
   </dialog>
 
-  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
-  <script src="portfolio-defaults.js?v=contact-circular-1"></script>
-  <script src="portfolio-config.js?v=centralized-1"></script>
-  <script src="portfolio-store.js?v=centralized-1"></script>
-  <script src="portfolio-research.js?v=research-management-1"></script>
-  <script src="portfolio-animations.js?v=editorial-redesign-4"></script>
-  <script src="script.js?v=editorial-redesign-4"></script>
-  <script src="portfolio-public.js?v=contact-circular-1"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+  <script defer src="portfolio-defaults.js?v=contact-circular-1"></script>
+  <script defer src="portfolio-config.js?v=centralized-1"></script>
+  <script defer src="portfolio-store.js?v=centralized-1"></script>
+  <script defer src="portfolio-research.js?v=research-management-1"></script>
+  <script defer src="portfolio-animations.js?v=editorial-redesign-4"></script>
+  <script defer src="script.js?v=editorial-redesign-4"></script>
+  <script defer src="portfolio-public.js?v=contact-circular-1"></script>
 </body>
 </html>

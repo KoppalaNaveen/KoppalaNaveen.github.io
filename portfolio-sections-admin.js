@@ -25,6 +25,7 @@
   let previewUrls = [];
   let pendingArchiveAction = null;
   let pendingPublicationAction = null;
+  let reorderingCustomSections = false;
   const builtInSections = [
     { id: 'hero', title: 'Hero / Profile' },
     { id: 'about', title: 'About' },
@@ -378,25 +379,77 @@
     sectionPublicationDialog.showModal();
   }
 
-  function makeRecord(container, title, summary, actions, details) {
+  function makeRecord(container, title, summary, actions, details, { serialLabel = '', isArchived = false } = {}) {
     const row = element('article', 'management-record');
     const copy = element('div', 'management-record-copy');
-    copy.append(element('h4', '', title));
+    const heading = element('h4', 'section-record-heading');
+    if (serialLabel) {
+      const serialBadge = element('span', 'section-serial-badge', serialLabel);
+      serialBadge.setAttribute('aria-label', `Display order ${serialLabel}`);
+      heading.append(serialBadge);
+    } else if (isArchived) {
+      const archivedSerial = element('span', 'section-serial-badge is-archived', '—');
+      archivedSerial.setAttribute('aria-hidden', 'true');
+      heading.append(archivedSerial);
+    }
+    heading.append(element('span', '', title));
+    copy.append(heading);
     if (summary) copy.append(element('p', '', summary));
     (details || []).forEach((detail) => {
       if (detail) copy.append(element('p', 'section-record-description', detail));
     });
     row.append(copy);
     const buttons = element('div', 'management-record-actions');
-    actions.forEach(({ label, action, danger }) => {
-      const button = element('button', `button ${danger ? 'button-danger' : 'button-secondary'}`, label);
+    actions.forEach(({ label, action, danger, disabled, className, ariaLabel }) => {
+      const button = element('button', `button ${danger ? 'button-danger' : 'button-secondary'}${className ? ` ${className}` : ''}`, label);
       button.type = 'button';
+      if (disabled) button.disabled = true;
+      if (ariaLabel) button.setAttribute('aria-label', ariaLabel);
       button.addEventListener('click', () => safely(action, `Could not ${label.toLowerCase()} section content.`));
       buttons.append(button);
     });
     row.append(buttons);
     container.append(row);
     return row;
+  }
+
+  async function reorderCustomSection(sectionId, sectionTitle, direction) {
+    if (reorderingCustomSections) return;
+    reorderingCustomSections = true;
+    document.querySelectorAll('#sectionsPanel .section-move-btn').forEach((btn) => {
+      btn.disabled = true;
+    });
+    try {
+      const latestSettings = (await PortfolioStore.getPortfolioSettings()) || settings;
+      const latestSections = await PortfolioStore.listSections();
+      const customList = latestSections.filter(isCustomSection);
+      const archivedKeys = latestSettings.archivedPortfolioSections || [];
+      const partitioned = PortfolioStore.partitionCustomSections(customList, archivedKeys);
+      const nextActiveIds = PortfolioStore.computeMovedOrder(
+        partitioned.active.map((sec) => sec.id),
+        sectionId,
+        direction
+      );
+      if (!nextActiveIds) return;
+
+      const normalizedBuiltin = PortfolioStore.normalizeBuiltInSectionOrder(
+        latestSettings.builtInSectionOrder,
+        archivedKeys
+      );
+      await PortfolioStore.saveSectionOrder({
+        builtInSectionOrder: normalizedBuiltin.all,
+        customSectionOrder: nextActiveIds
+      });
+      await refreshData();
+      if (window.PortfolioContentAdmin) await window.PortfolioContentAdmin.refreshSections();
+      const serialText = PortfolioStore.formatSectionSerial(nextActiveIds.indexOf(sectionId));
+      notify(`“${sectionTitle}” moved to custom section position ${serialText}.`, false);
+    } finally {
+      reorderingCustomSections = false;
+      document.querySelectorAll('#sectionsPanel .section-move-btn').forEach((btn) => {
+        btn.disabled = false;
+      });
+    }
   }
 
   function renderSections() {
@@ -411,7 +464,13 @@
       container.append(element('p', 'management-empty', 'No custom sections have been created yet. Use “+ Add New Section” to create one.'));
       return;
     }
-    customSections.forEach((section) => {
+    const partitioned = PortfolioStore.partitionCustomSections(
+      customSections,
+      settings.archivedPortfolioSections || []
+    );
+    const activeIndexMap = new Map(partitioned.active.map((sec, idx) => [sec.id, idx]));
+
+    partitioned.all.forEach((section) => {
       const sectionEntries = entries.filter((entry) => entry.sectionId === section.id);
       const referencedAssetIds = new Set();
       if (section.coverAssetId) referencedAssetIds.add(section.coverAssetId);
@@ -437,9 +496,31 @@
       if (assetNames.length) details.push(`Available assets: ${assetNames.join(', ')}`);
       if (missingAssets) details.push(`${missingAssets} referenced asset${missingAssets === 1 ? '' : 's'} unavailable.`);
       const state = getSectionState('custom', section.id, section);
+      const activeIndex = activeIndexMap.get(section.id);
+      const serialLabel = !state.archived && activeIndex !== undefined
+        ? PortfolioStore.formatSectionSerial(activeIndex)
+        : '';
       const row = makeRecord(container, section.title,
-        `${section.type} · ${state.status} · ${sectionEntries.length} entr${sectionEntries.length === 1 ? 'y' : 'ies'} (${sectionEntries.filter((entry) => entry.published === true).length} published) · Order ${section.displayOrder} · ${availableAssets.length} asset${availableAssets.length === 1 ? '' : 's'} available`,
+        `${section.type} · ${state.status} · ${sectionEntries.length} entr${sectionEntries.length === 1 ? 'y' : 'ies'} (${sectionEntries.filter((entry) => entry.published === true).length} published) · Order ${serialLabel || section.displayOrder} · ${availableAssets.length} asset${availableAssets.length === 1 ? '' : 's'} available`,
         [
+          ...(!state.archived
+            ? [
+                {
+                  label: '↑ Move Up',
+                  className: 'section-move-btn',
+                  disabled: reorderingCustomSections || activeIndex === 0,
+                  ariaLabel: `Move ${section.title} up`,
+                  action: async () => reorderCustomSection(section.id, section.title, -1)
+                },
+                {
+                  label: '↓ Move Down',
+                  className: 'section-move-btn',
+                  disabled: reorderingCustomSections || activeIndex === partitioned.active.length - 1,
+                  ariaLabel: `Move ${section.title} down`,
+                  action: async () => reorderCustomSection(section.id, section.title, 1)
+                }
+              ]
+            : []),
           { label: 'Open section', action: async () => openSection(section.id) },
           ...(state.archived
             ? [{
@@ -465,7 +546,9 @@
               }]
             : [])
         ],
-        details);
+        details,
+        { serialLabel, isArchived: state.archived });
+      if (serialLabel) row.dataset.sectionSerial = serialLabel;
       row.dataset.sectionId = section.id;
       row.dataset.sectionKind = 'custom';
       row.dataset.sectionArchiveKey = sectionArchiveKey('custom', section.id);

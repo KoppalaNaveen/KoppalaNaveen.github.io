@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
 import hashlib
+import io
 from typing import Any, Optional
 
 from fastapi import HTTPException, status
+from PIL import Image, ImageOps
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -22,16 +24,106 @@ from app.schemas.portfolio import (
     ProjectPayload,
     ResumeMetadataPayload,
     SectionEntryPayload,
+    SectionOrderUpdateRequest,
     SectionPayload,
 )
 from app.services.storage import StorageProvider, build_storage_key, validate_asset_bytes
+
+DEFAULT_BUILTIN_SECTION_ORDER: tuple[str, ...] = (
+    "hero",
+    "about",
+    "skills",
+    "services",
+    "projects",
+    "research",
+    "learning",
+    "experience",
+    "education",
+    "resume",
+    "contact",
+    "footer",
+)
+ALLOWED_BUILTIN_SECTION_IDS = set(DEFAULT_BUILTIN_SECTION_ORDER)
 
 
 def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def serialize_asset(asset: Asset) -> AssetOut:
+def normalize_builtin_section_order(
+    raw_order: Any,
+    archived_keys: Optional[list[str]] = None,
+) -> list[str]:
+    archived_builtin = {
+        key[len("builtin:") :]
+        for key in (archived_keys or [])
+        if isinstance(key, str) and key.startswith("builtin:")
+    }
+    seen: set[str] = set()
+    ordered_valid: list[str] = []
+    if isinstance(raw_order, list):
+        for item in raw_order:
+            if isinstance(item, str) and item in ALLOWED_BUILTIN_SECTION_IDS and item not in seen:
+                seen.add(item)
+                ordered_valid.append(item)
+    for item in DEFAULT_BUILTIN_SECTION_ORDER:
+        if item not in seen:
+            seen.add(item)
+            ordered_valid.append(item)
+
+    active = [item for item in ordered_valid if item not in archived_builtin]
+    archived = [item for item in ordered_valid if item in archived_builtin]
+    return [*active, *archived]
+
+
+def _create_profile_webp_variant(
+    data: bytes,
+    *,
+    max_edge: int = 560,
+    quality: int = 84,
+) -> Optional[bytes]:
+    """Builds an optimized WebP display variant without modifying the original asset bytes."""
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            img = ImageOps.exif_transpose(source)
+            is_webp = (source.format or "").upper() == "WEBP"
+            width, height = img.size
+            if is_webp and max(width, height) <= max_edge and len(data) <= 35 * 1024:
+                return None
+
+            if max(width, height) > max_edge:
+                scale = max_edge / float(max(width, height))
+                target_size = (max(1, round(width * scale)), max(1, round(height * scale)))
+                img = img.resize(target_size, Image.Resampling.LANCZOS)
+
+            if img.mode not in ("RGB", "RGBA"):
+                img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+
+            out = io.BytesIO()
+            img.save(out, format="WEBP", quality=quality, method=6)
+            variant_bytes = out.getvalue()
+            if not variant_bytes:
+                return None
+            return variant_bytes
+    except Exception:
+        return None
+
+
+def serialize_asset(
+    asset: Asset,
+    *,
+    db: Optional[Session] = None,
+    optimized_url: Optional[str] = None,
+) -> AssetOut:
+    resolved_optimized = optimized_url
+    if resolved_optimized is None and db is not None and asset.role == "profile-photo":
+        settings_row = db.get(PortfolioSettings, "portfolio")
+        data = (settings_row.data or {}) if settings_row else {}
+        if data.get("profilePhotoOptimizedAssetId") == asset.id:
+            candidate = data.get("profilePhotoOptimizedUrl")
+            if isinstance(candidate, str) and candidate.strip():
+                resolved_optimized = candidate.strip()
+
     return AssetOut(
         id=asset.id,
         ownerId=asset.owner_id,
@@ -40,6 +132,7 @@ def serialize_asset(asset: Asset) -> AssetOut:
         type=asset.mime_type,
         size=asset.size_bytes,
         url=asset.public_url,
+        optimizedUrl=resolved_optimized,
     )
 
 
@@ -200,7 +293,7 @@ def _get_postgres_bundle_raw(db: Session, *, include_unpublished: bool) -> dict[
                 SELECT json_agg(row_to_json(l.*) ORDER BY l.display_order ASC) FROM learning_entries l
               ), '[]'::json),
               'sections', COALESCE((
-                SELECT json_agg(row_to_json(s.*) ORDER BY s.display_order ASC) FROM sections s
+                SELECT json_agg(row_to_json(s.*) ORDER BY s.display_order ASC, s.title ASC) FROM sections s
               ), '[]'::json),
               'sectionEntries', COALESCE((
                 SELECT json_agg(json_build_object(
@@ -253,7 +346,7 @@ def _get_postgres_bundle_raw(db: Session, *, include_unpublished: bool) -> dict[
                 SELECT json_agg(row_to_json(l.*) ORDER BY l.display_order ASC) FROM learning_entries l WHERE l.published IS TRUE
               ), '[]'::json),
               'sections', COALESCE((
-                SELECT json_agg(row_to_json(s.*) ORDER BY s.display_order ASC) FROM sections s WHERE s.published IS TRUE
+                SELECT json_agg(row_to_json(s.*) ORDER BY s.display_order ASC, s.title ASC) FROM sections s WHERE s.published IS TRUE
               ), '[]'::json),
               'sectionEntries', COALESCE((
                 SELECT json_agg(json_build_object(
@@ -343,6 +436,10 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
                 settings_data["profilePhotoAssetId"] = profile_photo_id
             if contact_photo_id:
                 settings_data["contactPhotoAssetId"] = contact_photo_id
+            settings_data["builtInSectionOrder"] = normalize_builtin_section_order(
+                settings_data.get("builtInSectionOrder"),
+                settings_data.get("archivedPortfolioSections"),
+            )
         if not include_unpublished:
             archived = set((settings_data or {}).get("archivedPortfolioSections") or [])
             published_section_ids = {
@@ -352,14 +449,27 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
             section_entries = [entry for entry in section_entries if entry["sectionId"] in published_section_ids]
         resume = raw.get("resumeRow")
         raw_assets = list(raw.get("assets") or [])
+        optimized_asset_id = (settings_data or {}).get("profilePhotoOptimizedAssetId")
+        optimized_asset_url = (settings_data or {}).get("profilePhotoOptimizedUrl")
         if include_unpublished:
-            assets_map = {item["id"]: AssetOut(**item) for item in raw_assets}
+            assets_map = {
+                item["id"]: AssetOut(
+                    **item,
+                    optimizedUrl=optimized_asset_url if item["id"] == optimized_asset_id else None,
+                )
+                for item in raw_assets
+            }
         else:
             referenced_ids = _collect_asset_ids_from_bundle(
                 projects, sections, section_entries, settings_data, resume, profile_photo_id, contact_photo_id
             )
             assets_map = {
-                item["id"]: AssetOut(**item) for item in raw_assets if item["id"] in referenced_ids
+                item["id"]: AssetOut(
+                    **item,
+                    optimizedUrl=optimized_asset_url if item["id"] == optimized_asset_id else None,
+                )
+                for item in raw_assets
+                if item["id"] in referenced_ids
             }
         return PortfolioBundleResponse(
             projects=projects,
@@ -375,7 +485,7 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
 
     proj_stmt = select(Project).order_by(Project.display_order.asc())
     learn_stmt = select(LearningEntry).order_by(LearningEntry.display_order.asc())
-    sec_stmt = select(Section).order_by(Section.display_order.asc())
+    sec_stmt = select(Section).order_by(Section.display_order.asc(), Section.title.asc())
     entry_stmt = select(SectionEntry).order_by(SectionEntry.display_order.asc())
 
     if not include_unpublished:
@@ -398,6 +508,10 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
             settings_data["profilePhotoAssetId"] = profile_photo_id
         if contact_photo_id:
             settings_data["contactPhotoAssetId"] = contact_photo_id
+        settings_data["builtInSectionOrder"] = normalize_builtin_section_order(
+            settings_data.get("builtInSectionOrder"),
+            settings_data.get("archivedPortfolioSections"),
+        )
 
     if not include_unpublished:
         published_section_ids = {sec.id for sec in section_rows}
@@ -423,7 +537,15 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
         )
         all_assets = list(db.scalars(select(Asset).where(Asset.id.in_(referenced_ids)))) if referenced_ids else []
 
-    assets_map = {asset.id: serialize_asset(asset) for asset in all_assets}
+    optimized_asset_id = (settings_data or {}).get("profilePhotoOptimizedAssetId")
+    optimized_asset_url = (settings_data or {}).get("profilePhotoOptimizedUrl")
+    assets_map = {
+        asset.id: serialize_asset(
+            asset,
+            optimized_url=optimized_asset_url if asset.id == optimized_asset_id else None,
+        )
+        for asset in all_assets
+    }
 
     return PortfolioBundleResponse(
         projects=projects,
@@ -580,6 +702,83 @@ def delete_section(db: Session, storage: StorageProvider, section_id: str) -> No
     db.commit()
 
 
+def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> dict[str, Any]:
+    """Atomically persists active built-in and custom section ordering without shifting archived items."""
+    for section_id in payload.builtInSectionOrder:
+        if section_id not in ALLOWED_BUILTIN_SECTION_IDS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown built-in section ID: {section_id}",
+            )
+
+    now = _iso_now()
+    settings_row = db.get(PortfolioSettings, "portfolio")
+    if settings_row is None:
+        settings_row = PortfolioSettings(id="portfolio", created_at=now, data={})
+        db.add(settings_row)
+
+    next_data = dict(settings_row.data or {})
+    next_data["id"] = "portfolio"
+    archived_list = list(next_data.get("archivedPortfolioSections") or [])
+    archived_custom = {
+        key[len("custom:") :]
+        for key in archived_list
+        if isinstance(key, str) and key.startswith("custom:")
+    }
+
+    normalized_builtin = normalize_builtin_section_order(
+        payload.builtInSectionOrder,
+        archived_list,
+    )
+    next_data["builtInSectionOrder"] = normalized_builtin
+    next_data["updatedAt"] = now
+    settings_row.data = next_data
+    settings_row.updated_at = now
+
+    all_sections = list(db.scalars(select(Section).order_by(Section.display_order.asc(), Section.title.asc())))
+    custom_sections_by_id = {sec.id: sec for sec in all_sections if (sec.section_kind or "custom") == "custom"}
+
+    ordered_active_custom: list[Section] = []
+    seen_custom: set[str] = set()
+    for custom_id in payload.customSectionOrder:
+        sec = custom_sections_by_id.get(custom_id)
+        if sec is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown custom section ID: {custom_id}",
+            )
+        if custom_id in seen_custom:
+            continue
+        seen_custom.add(custom_id)
+        if custom_id not in archived_custom:
+            ordered_active_custom.append(sec)
+
+    for sec in all_sections:
+        if sec.id in custom_sections_by_id and sec.id not in seen_custom and sec.id not in archived_custom:
+            seen_custom.add(sec.id)
+            ordered_active_custom.append(sec)
+
+    for index, sec in enumerate(ordered_active_custom):
+        sec.display_order = index
+        sec.updated_at = now
+
+    archived_start = len(ordered_active_custom)
+    archived_offset = 0
+    for sec in all_sections:
+        if sec.id in custom_sections_by_id and sec.id in archived_custom:
+            if sec.display_order < archived_start:
+                sec.display_order = archived_start + archived_offset
+                sec.updated_at = now
+            archived_offset += 1
+
+    db.commit()
+    return {
+        "builtInSectionOrder": normalized_builtin,
+        "customSectionOrder": [sec.id for sec in ordered_active_custom],
+        "updatedAt": now,
+    }
+
+
 def upsert_section_entry(db: Session, payload: SectionEntryPayload) -> dict[str, Any]:
     parent_section = db.get(Section, payload.sectionId)
     if parent_section is None:
@@ -630,10 +829,37 @@ def update_portfolio_settings(db: Session, payload: dict[str, Any]) -> dict[str,
         row = PortfolioSettings(id="portfolio", created_at=now, data={})
         db.add(row)
 
+    prev_data = dict(row.data or {})
     merged = dict(payload)
     merged["id"] = "portfolio"
     merged["createdAt"] = row.created_at or now
     merged["updatedAt"] = now
+
+    if (
+        merged.get("profilePhotoAssetId")
+        and merged.get("profilePhotoAssetId") == row.profile_photo_asset_id
+    ):
+        for opt_key in (
+            "profilePhotoOptimizedUrl",
+            "profilePhotoOptimizedKey",
+            "profilePhotoOptimizedAssetId",
+        ):
+            if opt_key not in merged and opt_key in prev_data:
+                merged[opt_key] = prev_data[opt_key]
+    elif merged.get("profilePhotoAssetId") != row.profile_photo_asset_id:
+        for opt_key in (
+            "profilePhotoOptimizedUrl",
+            "profilePhotoOptimizedKey",
+            "profilePhotoOptimizedAssetId",
+        ):
+            merged.pop(opt_key, None)
+
+    if "builtInSectionOrder" not in merged and "builtInSectionOrder" in prev_data:
+        merged["builtInSectionOrder"] = prev_data["builtInSectionOrder"]
+    merged["builtInSectionOrder"] = normalize_builtin_section_order(
+        merged.get("builtInSectionOrder"),
+        merged.get("archivedPortfolioSections"),
+    )
 
     row.data = merged
     row.profile_photo_asset_id = merged.get("profilePhotoAssetId") or None
@@ -663,22 +889,57 @@ def upload_asset(
 
     settings_row: Optional[PortfolioSettings] = None
     previous_asset_id: Optional[str] = None
+    previous_optimized_key: Optional[str] = None
     if activate_setting in ("profilePhotoAssetId", "contactPhotoAssetId"):
         settings_row = db.get(PortfolioSettings, "portfolio")
         if settings_row is not None:
+            previous_data = settings_row.data or {}
             previous_asset_id = (
                 settings_row.profile_photo_asset_id
                 if activate_setting == "profilePhotoAssetId"
                 else settings_row.contact_photo_asset_id
             )
+            if activate_setting == "profilePhotoAssetId":
+                candidate_key = previous_data.get("profilePhotoOptimizedKey")
+                if isinstance(candidate_key, str) and candidate_key.strip():
+                    previous_optimized_key = candidate_key.strip()
             if previous_asset_id:
                 prev_asset = db.get(Asset, previous_asset_id)
-                if prev_asset is not None and prev_asset.sha256 == incoming_sha256:
+                has_variant_if_needed = (
+                    activate_setting != "profilePhotoAssetId"
+                    or bool(previous_data.get("profilePhotoOptimizedUrl"))
+                )
+                if prev_asset is not None and prev_asset.sha256 == incoming_sha256 and has_variant_if_needed:
                     # Identical bytes already active; skip redundant Storage upload.
-                    return serialize_asset(prev_asset), None
+                    existing_opt_url = (
+                        previous_data.get("profilePhotoOptimizedUrl")
+                        if activate_setting == "profilePhotoAssetId"
+                        and previous_data.get("profilePhotoOptimizedAssetId") == prev_asset.id
+                        else None
+                    )
+                    return serialize_asset(prev_asset, optimized_url=existing_opt_url), None
 
     storage_key = build_storage_key(role, asset_id, filename)
     stored = storage.upload_bytes(storage_key=storage_key, data=data, content_type=mime_type)
+
+    new_optimized_url: Optional[str] = None
+    new_optimized_key: Optional[str] = None
+    if role == "profile-photo" and activate_setting == "profilePhotoAssetId":
+        variant_bytes = _create_profile_webp_variant(data)
+        if variant_bytes is not None:
+            variant_key = build_storage_key(role, asset_id, "display.webp")
+            if variant_key != storage_key:
+                stored_variant = storage.upload_bytes(
+                    storage_key=variant_key,
+                    data=variant_bytes,
+                    content_type="image/webp",
+                )
+                new_optimized_url = stored_variant.public_url
+                new_optimized_key = stored_variant.storage_key
+            else:
+                new_optimized_url = stored.public_url
+        else:
+            new_optimized_url = stored.public_url
 
     existing = db.get(Asset, asset_id)
     if existing is None:
@@ -721,9 +982,26 @@ def upload_asset(
         settings_row.data = next_data
         if activate_setting == "profilePhotoAssetId":
             settings_row.profile_photo_asset_id = existing.id
+            if new_optimized_url:
+                next_data["profilePhotoOptimizedUrl"] = new_optimized_url
+                next_data["profilePhotoOptimizedAssetId"] = existing.id
+            else:
+                next_data.pop("profilePhotoOptimizedUrl", None)
+                next_data.pop("profilePhotoOptimizedAssetId", None)
+            if new_optimized_key:
+                next_data["profilePhotoOptimizedKey"] = new_optimized_key
+            else:
+                next_data.pop("profilePhotoOptimizedKey", None)
         else:
             settings_row.contact_photo_asset_id = existing.id
+        settings_row.data = next_data
         settings_row.updated_at = now_iso
+
+        if previous_optimized_key and previous_optimized_key != new_optimized_key:
+            try:
+                storage.delete_object(previous_optimized_key)
+            except Exception:
+                pass
 
         if previous_asset_id and previous_asset_id != existing.id:
             old_asset = db.get(Asset, previous_asset_id)
@@ -732,7 +1010,7 @@ def upload_asset(
                 db.delete(old_asset)
 
     db.commit()
-    return serialize_asset(existing), replaced_storage_key
+    return serialize_asset(existing, optimized_url=new_optimized_url), replaced_storage_key
 
 
 def delete_asset(db: Session, storage: StorageProvider, asset_id: str) -> None:
@@ -751,6 +1029,14 @@ def delete_asset(db: Session, storage: StorageProvider, asset_id: str) -> None:
         if settings_row.profile_photo_asset_id == asset_id:
             settings_row.profile_photo_asset_id = None
             updated_data.pop("profilePhotoAssetId", None)
+            opt_key = updated_data.pop("profilePhotoOptimizedKey", None)
+            updated_data.pop("profilePhotoOptimizedUrl", None)
+            updated_data.pop("profilePhotoOptimizedAssetId", None)
+            if isinstance(opt_key, str) and opt_key.strip() and opt_key.strip() != asset.storage_key:
+                try:
+                    storage.delete_object(opt_key.strip())
+                except Exception:
+                    pass
             changed = True
         if settings_row.contact_photo_asset_id == asset_id:
             settings_row.contact_photo_asset_id = None

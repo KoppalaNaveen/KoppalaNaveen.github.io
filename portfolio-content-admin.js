@@ -8,8 +8,20 @@
   let activeEditor = null;
   let returnFocus = null;
   let saving = false;
+  let reorderingSections = false;
+  let toastTimer;
   let footerDraft = [];
   const routedPanels = new Map();
+
+  function showSectionToast(message, isError) {
+    const toast = document.getElementById('managementToast');
+    if (!toast) return;
+    toast.textContent = message;
+    toast.classList.toggle('is-error', Boolean(isError));
+    toast.classList.add('is-visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('is-visible'), 5000);
+  }
 
   const recordConfigs = {
     service: {
@@ -622,7 +634,7 @@
     renderFooterDraft();
   }
 
-  function sectionCard(id, title, description, action) {
+  function sectionCard(id, title, description, action, { serialLabel = '', isArchived = false } = {}) {
     const card = element('article', 'portfolio-section-card');
     card.dataset.sectionId = id;
     card.dataset.sectionKind = 'builtin';
@@ -633,7 +645,18 @@
     buttonElement.setAttribute('aria-label', `Open ${title} section editor`);
 
     const topArea = element('div', 'section-card-top');
-    topArea.append(element('span', 'portfolio-section-card-title', title));
+    const headingWrap = element('span', 'section-card-heading-wrap');
+    if (serialLabel) {
+      const serialBadge = element('span', 'section-serial-badge', serialLabel);
+      serialBadge.setAttribute('aria-label', `Display order ${serialLabel}`);
+      headingWrap.append(serialBadge);
+    } else if (isArchived) {
+      const archivedSerial = element('span', 'section-serial-badge is-archived', '—');
+      archivedSerial.setAttribute('aria-hidden', 'true');
+      headingWrap.append(archivedSerial);
+    }
+    headingWrap.append(element('span', 'portfolio-section-card-title', title));
+    topArea.append(headingWrap);
     const badges = element('span', 'section-card-badges');
     badges.append(element('span', 'section-type-badge is-builtin', 'Built-in'));
     badges.append(element('span', 'section-status-badge', 'Loading…'));
@@ -735,17 +758,98 @@
       footer: [publishedRecordText(profile.footerLinks || []), source('footerLinks')]
     };
 
+    async function moveBuiltInSection(sectionId, sectionTitle, direction) {
+      if (reorderingSections || saving) return;
+      reorderingSections = true;
+      document.querySelectorAll('#sectionsPanel .section-move-btn').forEach((btn) => {
+        btn.disabled = true;
+      });
+      try {
+        const latestSettings = (await PortfolioStore.getPortfolioSettings()) || settings;
+        const latestArchived = Array.isArray(latestSettings.archivedPortfolioSections)
+          ? latestSettings.archivedPortfolioSections
+          : [];
+        const latestNormalized = PortfolioStore.normalizeBuiltInSectionOrder(
+          latestSettings.builtInSectionOrder,
+          latestArchived
+        );
+        const nextActive = PortfolioStore.computeMovedOrder(latestNormalized.active, sectionId, direction);
+        if (!nextActive) return;
+
+        const latestSections = await PortfolioStore.listSections();
+        const customCatalog = latestSections.filter((s) =>
+          s && (s.sectionKind === 'custom' || (!s.sectionKind && !(window.PortfolioResearch && window.PortfolioResearch.isResearchSection(s))))
+        );
+        const partitionedCustom = PortfolioStore.partitionCustomSections(customCatalog, latestArchived);
+        const nextBuiltInAll = [...nextActive, ...latestNormalized.archived];
+        const saved = await PortfolioStore.saveSectionOrder({
+          builtInSectionOrder: nextBuiltInAll,
+          customSectionOrder: partitionedCustom.active.map((s) => s.id)
+        });
+        settings.builtInSectionOrder = (saved && saved.builtInSectionOrder) || nextBuiltInAll;
+        const nextIndex = nextActive.indexOf(sectionId);
+        const serialText = PortfolioStore.formatSectionSerial(nextIndex);
+        await renderPortfolioSections();
+        showSectionToast(`“${sectionTitle}” moved to position ${serialText}.`, false);
+      } catch (failure) {
+        await renderPortfolioSections().catch(() => null);
+        showSectionToast((failure && failure.message) || 'Could not reorder portfolio sections.', true);
+      } finally {
+        reorderingSections = false;
+      }
+    }
+
+    const normalizedOrder = PortfolioStore.normalizeBuiltInSectionOrder(
+      profile.builtInSectionOrder,
+      profile.archivedPortfolioSections
+    );
+    const byId = new Map(publicSections.map((sec) => [sec.id, sec]));
+    const activeBuiltIn = normalizedOrder.active.map((id) => byId.get(id)).filter(Boolean);
+    const archivedBuiltIn = normalizedOrder.archived.map((id) => byId.get(id)).filter(Boolean);
+    const activeIndexMap = new Map(activeBuiltIn.map((sec, idx) => [sec.id, idx]));
+
     mount.replaceChildren();
-    publicSections.forEach((section) => {
-      const card = sectionCard(section.id, section.title, section.description, () => openPortfolioSection(section));
-      const [count, from] = settingsCounts[section.id];
+    [...activeBuiltIn, ...archivedBuiltIn].forEach((section) => {
       const archived = archivedSections.has(`builtin:${section.id}`);
+      const activeIndex = activeIndexMap.get(section.id);
+      const serialLabel = !archived && activeIndex !== undefined
+        ? PortfolioStore.formatSectionSerial(activeIndex)
+        : '';
+      const card = sectionCard(
+        section.id,
+        section.title,
+        section.description,
+        () => openPortfolioSection(section),
+        { serialLabel, isArchived: archived }
+      );
+      if (serialLabel) card.dataset.sectionSerial = serialLabel;
+      const [count, from] = settingsCounts[section.id];
       const sectionHidden = hiddenSections.has(section.id);
       card.dataset.sectionArchived = String(archived);
       card.dataset.sectionVisible = String(!archived && !sectionHidden);
       card.dataset.sectionInvisible = String(!archived && sectionHidden);
       const footer = card.querySelector('.section-card-footer');
       const cardActions = element('div', 'section-card-actions');
+      if (!archived) {
+        const upBtn = element('button', 'button button-secondary section-move-btn', '↑ Move Up');
+        upBtn.type = 'button';
+        upBtn.disabled = reorderingSections || activeIndex === 0;
+        upBtn.setAttribute('aria-label', `Move ${section.title} up`);
+        upBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          moveBuiltInSection(section.id, section.title, -1);
+        });
+
+        const downBtn = element('button', 'button button-secondary section-move-btn', '↓ Move Down');
+        downBtn.type = 'button';
+        downBtn.disabled = reorderingSections || activeIndex === activeBuiltIn.length - 1;
+        downBtn.setAttribute('aria-label', `Move ${section.title} down`);
+        downBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          moveBuiltInSection(section.id, section.title, 1);
+        });
+        cardActions.append(upBtn, downBtn);
+      }
       if (archived) {
         const restoreButton = element('button', 'button button-secondary section-restore-btn', 'Restore Section');
         restoreButton.type = 'button';

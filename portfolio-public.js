@@ -16,6 +16,7 @@
   let publicImageUrls = [];
   let dynamicAssetUrls = [];
   let profileImageUrl = '';
+  let profileFallbackUrl = '';
   let contactImageUrl = '';
   let publicResumeUrl = '';
   let lastFaviconCacheKey = '';
@@ -101,9 +102,19 @@
   if (settingsChannel) {
     settingsChannel.addEventListener('message', (event) => {
       if (!event.data) return;
+      if (window.PortfolioStore && window.PortfolioStore.invalidateRemoteCache) {
+        window.PortfolioStore.invalidateRemoteCache();
+      }
       if (event.data.type === 'settings-updated') {
-        window.PortfolioStore.getPortfolioSettings()
-          .then(applySettings)
+        Promise.all([
+          window.PortfolioStore.listSections(),
+          window.PortfolioStore.listSectionEntries(),
+          window.PortfolioStore.getPortfolioSettings()
+        ])
+          .then(async ([sections, sectionEntries, savedSettings]) => {
+            await renderDynamicSections(sections, sectionEntries);
+            applySettings(savedSettings);
+          })
           .catch((error) => console.error('Updated portfolio settings could not be loaded.', error));
       } else if (event.data.type === 'contact-photo-updated') {
         window.PortfolioStore.getContactPhoto()
@@ -114,7 +125,7 @@
       } else if (event.data.type === 'profile-photo-updated') {
         window.PortfolioStore.getProfilePhoto()
           .then((profileAsset) => {
-            setProfileImage(window.PortfolioStore.resolveAssetUrl(profileAsset));
+            applyProfilePhotoAsset(profileAsset);
             updateFaviconFromAsset(profileAsset);
           })
           .catch((error) => console.error('Updated profile image could not be loaded.', error));
@@ -224,6 +235,7 @@
       const image = createElement('img', className || 'dynamic-entry-image');
       image.alt = alt || '';
       image.loading = 'lazy';
+      image.decoding = 'async';
       image.src = imageUrl;
       if (imageUrl.startsWith('blob:')) dynamicAssetUrls.push(imageUrl);
       parent.append(image);
@@ -708,6 +720,7 @@
         const image = createElement('img', 'project-thumbnail');
         image.alt = `${project.title} preview`;
         image.loading = 'lazy';
+        image.decoding = 'async';
         image.addEventListener('load', () => {
           placeholderTitle.hidden = true;
           schematic.hidden = true;
@@ -1496,7 +1509,10 @@
   }
 
   async function updateFaviconFromAsset(asset) {
-    const remoteUrl = asset && typeof asset.url === 'string' ? asset.url.trim() : '';
+    const preferredUrl = asset && typeof asset.optimizedUrl === 'string' && asset.optimizedUrl.trim()
+      ? asset.optimizedUrl.trim()
+      : (asset && typeof asset.url === 'string' ? asset.url.trim() : '');
+    const remoteUrl = preferredUrl;
     const cacheKey = asset && asset.blob instanceof Blob
       ? `asset:${asset.id}:${asset.blob.size}`
       : (/^https?:\/\//i.test(remoteUrl)
@@ -1554,10 +1570,30 @@
     }
   }
 
+  function syncProfilePreloadHint(url) {
+    const head = document.head;
+    if (!head) return;
+    const existing = head.querySelector('link[data-dynamic-profile-preload="true"]');
+    if (!url || !/^https?:\/\//i.test(url)) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing && existing.getAttribute('href') === url) return;
+    if (existing) existing.remove();
+    const preload = document.createElement('link');
+    preload.rel = 'preload';
+    preload.as = 'image';
+    preload.href = url;
+    preload.setAttribute('fetchpriority', 'high');
+    preload.dataset.dynamicProfilePreload = 'true';
+    head.append(preload);
+  }
+
   function setProfileImage(url) {
     if (profileImageUrl && profileImageUrl.startsWith('blob:')) URL.revokeObjectURL(profileImageUrl);
     profileImageUrl = typeof url === 'string' && /^(blob:|https?:)/i.test(url) ? url : '';
     if (!url) {
+      syncProfilePreloadHint('');
       profilePhoto.hidden = true;
       profilePhoto.removeAttribute('src');
       profilePlaceholder.hidden = false;
@@ -1568,14 +1604,30 @@
       if (footerBrandFallback) footerBrandFallback.hidden = false;
       return;
     }
+    syncProfilePreloadHint(url);
+    profilePhoto.decoding = 'async';
+    profilePhoto.fetchPriority = 'high';
     profilePhoto.src = url;
     profilePhoto.hidden = false;
     profilePlaceholder.hidden = true;
     if (footerProfilePhoto) {
+      footerProfilePhoto.loading = 'lazy';
+      footerProfilePhoto.decoding = 'async';
       footerProfilePhoto.src = url;
       footerProfilePhoto.hidden = false;
     }
     if (footerBrandFallback) footerBrandFallback.hidden = true;
+  }
+
+  function applyProfilePhotoAsset(profileAsset) {
+    const preferredUrl = window.PortfolioStore
+      ? window.PortfolioStore.resolveAssetUrl(profileAsset, { preferOptimized: true })
+      : '';
+    const originalUrl = window.PortfolioStore
+      ? window.PortfolioStore.resolveAssetUrl(profileAsset, { preferOptimized: false })
+      : '';
+    profileFallbackUrl = originalUrl && originalUrl !== preferredUrl ? originalUrl : '';
+    setProfileImage(preferredUrl);
   }
 
   function setContactImage(url) {
@@ -1818,6 +1870,40 @@
     renumberSections();
   }
 
+  function applyMainSectionOrder(rawOrder, archivedKeys) {
+    const main = document.getElementById('mainContent');
+    if (!main) return;
+    const normalized = window.PortfolioStore && window.PortfolioStore.normalizeBuiltInSectionOrder
+      ? window.PortfolioStore.normalizeBuiltInSectionOrder(rawOrder, archivedKeys).all
+      : (Array.isArray(rawOrder) ? rawOrder : []);
+    if (!normalized.length) return;
+
+    const nodes = [];
+    const seen = new Set();
+    const pushId = (id) => {
+      if (!id || seen.has(id)) return;
+      const node = document.getElementById(id);
+      if (node && node.parentElement === main) {
+        seen.add(id);
+        nodes.push(node);
+      }
+    };
+    normalized.forEach((key) => {
+      if (key === 'footer') return;
+      if (key === 'research') {
+        pushId('dynamicSectionsMount');
+        pushId('academicProfilesMount');
+        return;
+      }
+      pushId(builtInSectionElementIds[key]);
+    });
+    const currentChildren = [...main.children];
+    const desiredOrderMatches = nodes.every((node, idx) => currentChildren[idx] === node);
+    if (!desiredOrderMatches && nodes.length) {
+      nodes.forEach((node) => main.append(node));
+    }
+  }
+
   function applySettings(savedSettings) {
     const defaults = window.PortfolioDefaultSettings || {};
     const settings = { ...defaults, ...(savedSettings || {}) };
@@ -1830,6 +1916,7 @@
     archivedPortfolioSections.forEach((key) => {
       if (key.startsWith('builtin:')) hiddenBuiltInSections.add(key.slice('builtin:'.length));
     });
+    applyMainSectionOrder(settings.builtInSectionOrder, settings.archivedPortfolioSections);
     const name = typeof settings.name === 'string' && settings.name.trim()
       ? settings.name.trim()
       : 'Koppala Naveen';
@@ -2109,7 +2196,7 @@
       await renderDynamicSections(sections, sectionEntries);
       applySettings(settings);
       await renderResume(resume);
-      setProfileImage(window.PortfolioStore.resolveAssetUrl(profileAsset));
+      applyProfilePhotoAsset(profileAsset);
       updateFaviconFromAsset(profileAsset);
       setContactImage(window.PortfolioStore.resolveAssetUrl(contactAsset));
     } catch (error) {
@@ -2129,6 +2216,13 @@
 
   function handleProfilePhotoError() {
     if (!profileImageUrl) return;
+    if (profileFallbackUrl && profileImageUrl !== profileFallbackUrl) {
+      const nextFallback = profileFallbackUrl;
+      profileFallbackUrl = '';
+      setProfileImage(nextFallback);
+      return;
+    }
+    profileFallbackUrl = '';
     if (profileImageUrl) URL.revokeObjectURL(profileImageUrl);
     profileImageUrl = '';
     profilePhoto.hidden = true;

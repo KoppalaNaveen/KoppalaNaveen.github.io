@@ -187,3 +187,180 @@ def test_upload_retrieve_and_delete_assets_and_public_portfolio(
     )
     assert dup_profile.status_code == 200
     assert dup_profile.json()["id"] == "profile-photo-2"
+
+
+def test_section_ordering_persists_builtin_and_custom_and_preserves_archived(
+    client: TestClient,
+    admin_user: AdminUser,
+) -> None:
+    headers = _login_headers(client, admin_user)
+
+    assert client.put("/api/admin/sections/order", json={"builtInSectionOrder": []}).status_code == 401
+
+    assert client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={
+            "name": "Koppala Naveen",
+            "archivedPortfolioSections": ["builtin:learning", "custom:sec-arch"],
+        },
+    ).status_code == 200
+
+    for idx, (sid, title) in enumerate([
+        ("section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8", "Cerifications"),
+        ("sec-honors", "Honors"),
+        ("sec-arch", "Archived Section"),
+    ]):
+        res = client.post(
+            "/api/admin/sections",
+            headers=headers,
+            json={
+                "id": sid,
+                "sectionKind": "custom",
+                "title": title,
+                "displayOrder": idx,
+                "published": True,
+            },
+        )
+        assert res.status_code == 200
+
+    bad_builtin = client.put(
+        "/api/admin/sections/order",
+        headers=headers,
+        json={"builtInSectionOrder": ["unknown-section"]},
+    )
+    assert bad_builtin.status_code == 400
+
+    bad_custom = client.put(
+        "/api/admin/sections/order",
+        headers=headers,
+        json={"builtInSectionOrder": [], "customSectionOrder": ["does-not-exist"]},
+    )
+    assert bad_custom.status_code == 400
+
+    new_builtin_order = [
+        "hero", "projects", "about", "skills", "services", "research",
+        "experience", "education", "resume", "contact", "footer", "learning",
+    ]
+    reorder_res = client.put(
+        "/api/admin/sections/order",
+        headers=headers,
+        json={
+            "builtInSectionOrder": new_builtin_order,
+            "customSectionOrder": ["sec-honors", "section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8"],
+        },
+    )
+    assert reorder_res.status_code == 200
+    body = reorder_res.json()
+    assert body["builtInSectionOrder"][:3] == ["hero", "projects", "about"]
+    assert body["builtInSectionOrder"][-1] == "learning"
+    assert body["customSectionOrder"] == ["sec-honors", "section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8"]
+
+    public_bundle = client.get("/api/portfolio").json()
+    assert public_bundle["settings"]["builtInSectionOrder"] == new_builtin_order
+    assert [s["id"] for s in public_bundle["sections"]] == [
+        "sec-honors",
+        "section-a9e5bd43-7b7e-419b-be2d-f76dcfec1ff8",
+    ]
+    admin_bundle = client.get("/api/admin/portfolio", headers=headers).json()
+    archived_row = next(s for s in admin_bundle["sections"] if s["id"] == "sec-arch")
+    assert archived_row["displayOrder"] >= 2
+
+
+def test_public_portfolio_etag_revalidation_and_immediate_invalidation(
+    client: TestClient,
+    admin_user: AdminUser,
+) -> None:
+    headers = _login_headers(client, admin_user)
+    res1 = client.get("/api/portfolio")
+    assert res1.status_code == 200
+    assert res1.headers.get("cache-control") == "public, max-age=0, must-revalidate"
+    etag1 = res1.headers.get("etag")
+    assert etag1 and etag1.startswith('"')
+
+    res_304 = client.get("/api/portfolio", headers={"If-None-Match": etag1})
+    assert res_304.status_code == 304
+    assert res_304.headers.get("etag") == etag1
+    assert res_304.headers.get("cache-control") == "public, max-age=0, must-revalidate"
+
+    admin_res = client.get("/api/admin/portfolio", headers=headers)
+    assert admin_res.status_code == 200
+    assert "no-store" in admin_res.headers.get("cache-control", "")
+
+    assert client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={"name": "Koppala Naveen", "professionalTitle": "Updated Title"},
+    ).status_code == 200
+
+    res2 = client.get("/api/portfolio", headers={"If-None-Match": etag1})
+    assert res2.status_code == 200
+    assert res2.headers.get("etag") != etag1
+    assert res2.json()["settings"]["professionalTitle"] == "Updated Title"
+
+
+def test_profile_photo_upload_generates_webp_variant_and_preserves_original(
+    client: TestClient,
+    admin_user: AdminUser,
+    mock_storage,
+) -> None:
+    import io
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (1087, 1087), (28, 72, 140))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((120, 120, 960, 960), fill=(220, 235, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    large_jpeg = buf.getvalue()
+
+    headers = _login_headers(client, admin_user)
+    upload1 = client.post(
+        "/api/admin/assets",
+        headers=headers,
+        data={
+            "role": "profile-photo",
+            "asset_id": "profile-photo-hq-1",
+            "owner_id": "profile",
+            "activate_setting": "profilePhotoAssetId",
+        },
+        files={"file": ("portrait.jpg", large_jpeg, "image/jpeg")},
+    )
+    assert upload1.status_code == 200
+    asset1 = upload1.json()
+    assert asset1["url"].endswith("portrait.jpg")
+    assert asset1["optimizedUrl"] and asset1["optimizedUrl"].endswith("display.webp")
+
+    stored_keys = list(mock_storage.objects.keys())
+    orig_key = next(k for k in stored_keys if k.endswith("portrait.jpg"))
+    opt_key = next(k for k in stored_keys if k.endswith("display.webp"))
+    assert mock_storage.objects[orig_key][0] == large_jpeg
+    opt_bytes, opt_mime = mock_storage.objects[opt_key]
+    assert opt_mime == "image/webp"
+    assert len(opt_bytes) < len(large_jpeg)
+    with Image.open(io.BytesIO(opt_bytes)) as opt_img:
+        assert opt_img.format == "WEBP"
+        assert max(opt_img.size) <= 560
+
+    public_bundle = client.get("/api/portfolio").json()
+    assert public_bundle["assets"]["profile-photo-hq-1"]["optimizedUrl"] == asset1["optimizedUrl"]
+    assert public_bundle["assets"]["profile-photo-hq-1"]["url"] == asset1["url"]
+
+    asset_meta = client.get("/api/assets/profile-photo-hq-1").json()
+    assert asset_meta["optimizedUrl"] == asset1["optimizedUrl"]
+
+    # Replacing profile photo removes previous original + WebP variant
+    upload2 = client.post(
+        "/api/admin/assets",
+        headers=headers,
+        data={
+            "role": "profile-photo",
+            "asset_id": "profile-photo-hq-2",
+            "owner_id": "profile",
+            "activate_setting": "profilePhotoAssetId",
+        },
+        files={"file": ("portrait2.png", PNG_BYTES, "image/png")},
+    )
+    assert upload2.status_code == 200
+    assert orig_key not in mock_storage.objects
+    assert opt_key not in mock_storage.objects

@@ -39,7 +39,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         allow_origins=settings.allowed_cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With", "If-None-Match"],
+        expose_headers=["ETag"],
         max_age=86400,
     )
 
@@ -49,6 +50,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.url.path.startswith("/api/admin") or request.url.path.startswith("/api/auth"):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @application.exception_handler(Exception)

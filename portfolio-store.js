@@ -698,6 +698,55 @@
     };
   }
 
+  async function saveSectionOrder(orderPayload) {
+    const builtInOrder = Array.isArray(orderPayload && orderPayload.builtInSectionOrder)
+      ? orderPayload.builtInSectionOrder
+      : [];
+    const customOrder = Array.isArray(orderPayload && orderPayload.customSectionOrder)
+      ? orderPayload.customSectionOrder
+      : [];
+    const database = await openDatabase();
+    const transaction = database.transaction([SETTINGS_STORE, SECTIONS_STORE], 'readwrite');
+    const settingsStore = transaction.objectStore(SETTINGS_STORE);
+    const sectionsStore = transaction.objectStore(SECTIONS_STORE);
+    const now = new Date().toISOString();
+
+    const settingsReq = settingsStore.get('portfolio');
+    settingsReq.onsuccess = () => {
+      const previous = settingsReq.result || { id: 'portfolio', ...(global.PortfolioDefaultSettings || {}) };
+      settingsStore.put({
+        ...previous,
+        id: 'portfolio',
+        builtInSectionOrder: builtInOrder,
+        createdAt: previous.createdAt || now,
+        updatedAt: now
+      });
+    };
+    settingsReq.onerror = () => transaction.abort();
+
+    if (customOrder.length) {
+      const sectionsReq = sectionsStore.getAll();
+      sectionsReq.onsuccess = () => {
+        const all = sectionsReq.result || [];
+        const rankMap = new Map(customOrder.map((id, idx) => [id, idx]));
+        all.forEach((sec) => {
+          if (rankMap.has(sec.id)) {
+            sectionsStore.put({
+              ...sec,
+              displayOrder: rankMap.get(sec.id),
+              updatedAt: now
+            });
+          }
+        });
+      };
+      sectionsReq.onerror = () => transaction.abort();
+    }
+
+    await transactionDone(transaction);
+    announceSettingsUpdated();
+    return { builtInSectionOrder: builtInOrder, customSectionOrder: customOrder };
+  }
+
   async function savePortfolioSettings(settings) {
     const database = await openDatabase();
     const transaction = database.transaction(SETTINGS_STORE, 'readwrite');
@@ -808,8 +857,86 @@
     return Boolean(global.PortfolioConfig && global.PortfolioConfig.isCentralizedEnabled());
   }
 
-  function resolveAssetUrl(asset) {
+  const DEFAULT_BUILTIN_SECTION_ORDER = Object.freeze([
+    'hero',
+    'about',
+    'skills',
+    'services',
+    'projects',
+    'research',
+    'learning',
+    'experience',
+    'education',
+    'resume',
+    'contact',
+    'footer'
+  ]);
+
+  function formatSectionSerial(activeIndex) {
+    if (!Number.isInteger(activeIndex) || activeIndex < 0) return '';
+    return String(activeIndex + 1).padStart(2, '0');
+  }
+
+  function normalizeBuiltInSectionOrder(rawOrder, archivedKeys) {
+    const allowed = new Set(DEFAULT_BUILTIN_SECTION_ORDER);
+    const archivedSet = new Set(
+      Array.isArray(archivedKeys)
+        ? archivedKeys
+            .filter((k) => typeof k === 'string' && k.startsWith('builtin:'))
+            .map((k) => k.slice('builtin:'.length))
+        : []
+    );
+    const seen = new Set();
+    const valid = [];
+    if (Array.isArray(rawOrder)) {
+      rawOrder.forEach((id) => {
+        if (typeof id === 'string' && allowed.has(id) && !seen.has(id)) {
+          seen.add(id);
+          valid.push(id);
+        }
+      });
+    }
+    DEFAULT_BUILTIN_SECTION_ORDER.forEach((id) => {
+      if (!seen.has(id)) {
+        seen.add(id);
+        valid.push(id);
+      }
+    });
+    const active = valid.filter((id) => !archivedSet.has(id));
+    const archived = valid.filter((id) => archivedSet.has(id));
+    return { active, archived, all: [...active, ...archived] };
+  }
+
+  function partitionCustomSections(sections, archivedKeys) {
+    const archivedSet = new Set(
+      Array.isArray(archivedKeys)
+        ? archivedKeys
+            .filter((k) => typeof k === 'string' && k.startsWith('custom:'))
+            .map((k) => k.slice('custom:'.length))
+        : []
+    );
+    const byOrder = (a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) ||
+      String(a.title || '').localeCompare(String(b.title || ''));
+    const list = Array.isArray(sections) ? sections : [];
+    const active = list.filter((s) => !archivedSet.has(s.id)).sort(byOrder);
+    const archived = list.filter((s) => archivedSet.has(s.id)).sort(byOrder);
+    return { active, archived, all: [...active, ...archived] };
+  }
+
+  function computeMovedOrder(activeIds, targetId, direction) {
+    const list = Array.isArray(activeIds) ? [...activeIds] : [];
+    const index = list.indexOf(targetId);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= list.length) return null;
+    [list[index], list[target]] = [list[target], list[index]];
+    return list;
+  }
+
+  function resolveAssetUrl(asset, { preferOptimized = false } = {}) {
     if (!asset) return '';
+    if (preferOptimized && typeof asset.optimizedUrl === 'string' && asset.optimizedUrl.trim()) {
+      return asset.optimizedUrl.trim();
+    }
     if (typeof asset.url === 'string' && asset.url.trim()) return asset.url.trim();
     if (asset.blob instanceof Blob) return URL.createObjectURL(asset.blob);
     return '';
@@ -976,13 +1103,13 @@
     if (!force && remoteBundleCache && remoteBundleMode === desiredMode) {
       return remoteBundleCache;
     }
-    if (!force && remoteBundlePromise && remoteBundleMode === desiredMode) {
+    if (remoteBundlePromise && remoteBundleMode === desiredMode) {
       return remoteBundlePromise;
     }
     remoteBundleMode = desiredMode;
     remoteBundlePromise = apiFetch(
       desiredMode === 'admin' ? '/api/admin/portfolio' : '/api/portfolio',
-      { method: 'GET' },
+      { method: 'GET', cache: 'no-cache' },
       { requireAuth: desiredMode === 'admin' }
     ).then((bundle) => {
       remoteBundleCache = bundle;
@@ -1098,6 +1225,7 @@
     getStoredPortfolioSettings,
     getPortfolioSettings,
     savePortfolioSettings,
+    saveSectionOrder,
     getAdminCredential,
     saveAdminCredential,
     mergeData,
@@ -1291,7 +1419,10 @@
         remoteBundleCache.profilePhotoId = uploaded.id;
         remoteBundleCache.settings = {
           ...(remoteBundleCache.settings || { id: 'portfolio', ...(global.PortfolioDefaultSettings || {}) }),
-          profilePhotoAssetId: uploaded.id
+          profilePhotoAssetId: uploaded.id,
+          ...(uploaded.optimizedUrl
+            ? { profilePhotoOptimizedUrl: uploaded.optimizedUrl, profilePhotoOptimizedAssetId: uploaded.id }
+            : {})
         };
         if (previous && previous.id && previous.id !== uploaded.id && remoteBundleCache.assets) {
           delete remoteBundleCache.assets[previous.id];
@@ -1310,6 +1441,9 @@
         remoteBundleCache.profilePhotoId = null;
         if (remoteBundleCache.settings) {
           delete remoteBundleCache.settings.profilePhotoAssetId;
+          delete remoteBundleCache.settings.profilePhotoOptimizedUrl;
+          delete remoteBundleCache.settings.profilePhotoOptimizedAssetId;
+          delete remoteBundleCache.settings.profilePhotoOptimizedKey;
         }
       }
       announceProfilePhotoUpdated();
@@ -1361,6 +1495,24 @@
         id: 'portfolio',
         ...(global.PortfolioDefaultSettings || {})
       };
+    },
+    async saveSectionOrder(orderPayload) {
+      const result = await apiFetch('/api/admin/sections/order', {
+        method: 'PUT',
+        body: JSON.stringify(orderPayload || {})
+      }, { requireAuth: true });
+      if (remoteBundleCache) {
+        remoteBundleCache.settings = {
+          ...(remoteBundleCache.settings || { id: 'portfolio', ...(global.PortfolioDefaultSettings || {}) }),
+          builtInSectionOrder: result.builtInSectionOrder || []
+        };
+        const rankMap = new Map((result.customSectionOrder || []).map((id, idx) => [id, idx]));
+        remoteBundleCache.sections = (remoteBundleCache.sections || []).map((sec) => (
+          rankMap.has(sec.id) ? { ...sec, displayOrder: rankMap.get(sec.id) } : sec
+        )).sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
+      }
+      announceSettingsUpdated();
+      return result;
     },
     async savePortfolioSettings(settings) {
       const saved = await apiFetch('/api/admin/settings', {
@@ -1493,6 +1645,7 @@
     getStoredPortfolioSettings: delegate('getStoredPortfolioSettings'),
     getPortfolioSettings: delegate('getPortfolioSettings'),
     savePortfolioSettings: delegate('savePortfolioSettings'),
+    saveSectionOrder: delegate('saveSectionOrder'),
     getAdminCredential: delegate('getAdminCredential'),
     saveAdminCredential: delegate('saveAdminCredential'),
     mergeData: delegate('mergeData'),
@@ -1501,6 +1654,11 @@
     revokeAssetUrl,
     downloadAssetFromUrl,
     bindCrossOriginDownload,
+    DEFAULT_BUILTIN_SECTION_ORDER,
+    formatSectionSerial,
+    normalizeBuiltInSectionOrder,
+    partitionCustomSections,
+    computeMovedOrder,
     invalidateRemoteCache,
     exportLocalIndexedDbSnapshot,
     migrateBackupToBackend

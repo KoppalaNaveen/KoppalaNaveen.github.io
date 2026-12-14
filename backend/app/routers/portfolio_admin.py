@@ -16,6 +16,7 @@ from app.schemas.portfolio import (
     ProjectPayload,
     ResumeMetadataPayload,
     SectionEntryPayload,
+    SectionOrderUpdateRequest,
     SectionPayload,
 )
 from app.security.dependencies import get_current_admin
@@ -87,6 +88,14 @@ def update_learning(
 def remove_learning(entry_id: str, db: Session = Depends(get_db)) -> MessageResponse:
     portfolio_service.delete_learning_entry(db, entry_id)
     return MessageResponse(message="Learning entry deleted.")
+
+
+@router.put("/sections/order")
+def update_section_order(
+    payload: SectionOrderUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return portfolio_service.update_sections_order(db, payload)
 
 
 @router.post("/sections")

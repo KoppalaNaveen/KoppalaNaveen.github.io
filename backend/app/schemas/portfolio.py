@@ -10,6 +10,7 @@ class AssetOut(BaseModel):
     type: str
     size: int
     url: str
+    optimizedUrl: Optional[str] = None
 
 
 class ProjectMedia(BaseModel):
@@ -109,6 +110,11 @@ class ResumeMetadataPayload(BaseModel):
     size: int = Field(ge=1)
     uploadedAt: str
     updatedAt: str
+
+
+class SectionOrderUpdateRequest(BaseModel):
+    builtInSectionOrder: list[str] = Field(default_factory=list)
+    customSectionOrder: list[str] = Field(default_factory=list)
 
 
 class PortfolioBundleResponse(BaseModel):
