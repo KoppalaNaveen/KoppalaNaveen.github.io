@@ -61,6 +61,71 @@
     return element;
   }
 
+  function extractExperienceSummary(rawText, maxChars = 260) {
+    const normalized = String(rawText || '').replace(/\r\n?/g, '\n').trim();
+    if (!normalized) return '';
+    const cleanedLines = normalized
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[-*•]\s+/, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
+        .replace(/\*([^*]+)\*/g, '$1')
+        .replace(/_([^_]+)_/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\\([*_`\\])/g, '$1')
+        .trim())
+      .filter(Boolean);
+    const joined = cleanedLines.join(' ').replace(/\s+/g, ' ').trim();
+    if (joined.length <= maxChars) return joined;
+    const clipped = joined.slice(0, maxChars).replace(/\s+\S*$/, '').trim();
+    return `${clipped || joined.slice(0, maxChars).trim()}…`;
+  }
+
+  function bindExpandableCard(card, toggleButton, detailsPanel, {
+    summaryElement = null,
+    collapsedLabel = 'View Details ↓',
+    expandedLabel = 'Show Less ↑'
+  } = {}) {
+    if (!card || !toggleButton || !detailsPanel) return;
+    let expanded = false;
+    detailsPanel.hidden = true;
+    toggleButton.type = 'button';
+    toggleButton.setAttribute('aria-expanded', 'false');
+    if (detailsPanel.id) toggleButton.setAttribute('aria-controls', detailsPanel.id);
+    toggleButton.textContent = collapsedLabel;
+
+    const setExpanded = (nextState) => {
+      expanded = Boolean(nextState);
+      detailsPanel.hidden = !expanded;
+      if (summaryElement) summaryElement.hidden = expanded;
+      toggleButton.setAttribute('aria-expanded', String(expanded));
+      toggleButton.textContent = expanded ? expandedLabel : collapsedLabel;
+      card.classList.toggle('is-expanded', expanded);
+    };
+
+    toggleButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setExpanded(!expanded);
+    });
+
+    card.classList.add('is-expandable-card');
+    card.addEventListener('click', (event) => {
+      if (event.target && typeof event.target.closest === 'function') {
+        if (event.target.closest('a, button, input, select, textarea')) return;
+      }
+      if (window.getSelection) {
+        const selected = String(window.getSelection() || '').trim();
+        if (selected) return;
+      }
+      setExpanded(!expanded);
+    });
+  }
+
   function appendInlineMarkdown(parent, text) {
     const source = String(text || '');
     let index = 0;
@@ -505,29 +570,42 @@
         if (isResearchSection) {
           const headerBand = createElement('div', 'research-card-header');
           headerBand.append(createElement('span', 'research-index', String(entryIndex + 1).padStart(2, '0')));
-          const badgeParts = [details.paperType, details.publicationYear, details.researchDomain].filter(Boolean);
-          if (badgeParts.length) {
-            const badges = createElement('div', 'research-badges');
-            badgeParts.forEach((part) => badges.append(createElement('span', 'research-badge', part)));
-            headerBand.append(badges);
-          }
           card.append(headerBand);
         }
 
         if (imageAssetId) await addManagedImage(card, imageAssetId, entry.title, 'dynamic-entry-image');
         card.append(createElement('h3', '', entry.title));
 
+        if (isResearchSection) {
+          const compactParts = [
+            details.publicationYear || details.publicationDate || details.date,
+            details.paperType
+          ].filter((part) => typeof part === 'string' ? part.trim() : Boolean(part));
+          if (compactParts.length) {
+            card.append(createElement('p', 'research-compact-meta', compactParts.join(' · ')));
+          }
+        }
+
+        const detailContainer = isResearchSection
+          ? createElement('div', 'research-details-panel')
+          : card;
+        if (isResearchSection) {
+          detailContainer.id = `research-details-${String(entry.id || entryIndex).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+        }
+
         if (entry.shortDescription) {
           if (isResearchSection) {
             const abstractWrap = createElement('div', 'research-abstract-block');
             abstractWrap.append(createElement('p', 'research-abstract-label', 'Abstract'));
             abstractWrap.append(createElement('p', 'dynamic-entry-summary', entry.shortDescription));
-            card.append(abstractWrap);
+            detailContainer.append(abstractWrap);
           } else {
             card.append(createElement('p', 'dynamic-entry-summary', entry.shortDescription));
           }
         }
-        if (entry.fullDescription) card.append(createElement('p', 'dynamic-entry-description', entry.fullDescription));
+        if (entry.fullDescription) {
+          detailContainer.append(createElement('p', 'dynamic-entry-description', entry.fullDescription));
+        }
 
         const metaItems = [
           ['Authors', details.authors],
@@ -556,7 +634,7 @@
             row.append(createElement('dd', '', value));
             metaList.append(row);
           });
-          card.append(metaList);
+          detailContainer.append(metaList);
         }
 
         const links = createElement('div', 'dynamic-entry-links');
@@ -643,9 +721,20 @@
           entry.tags.filter((tag) => typeof tag === 'string' && tag.trim()).forEach((tag) => {
             tags.append(createElement('span', '', tag));
           });
-          if (tags.childElementCount) card.append(tags);
+          if (tags.childElementCount) detailContainer.append(tags);
         }
-        if (links.childElementCount) card.append(links);
+        if (links.childElementCount) detailContainer.append(links);
+
+        if (isResearchSection && detailContainer.childElementCount) {
+          const toggleRow = createElement('div', 'research-toggle-row');
+          const toggleButton = createElement('button', 'card-expand-toggle', 'View Details ↓');
+          toggleRow.append(toggleButton);
+          card.append(detailContainer, toggleRow);
+          bindExpandableCard(card, toggleButton, detailContainer, {
+            collapsedLabel: 'View Details ↓',
+            expandedLabel: 'Show Less ↑'
+          });
+        }
         grid.append(card);
       }
       if (publicEntries.length) container.append(grid);
@@ -2001,12 +2090,27 @@
       }
       item.append(createElement('h3', '', title.trim()));
       const organization = kind === 'experience' ? record.organization : record.institution;
-      if (organization && organization !== title) item.append(createElement('p', '', organization));
+      if (organization && organization !== title) item.append(createElement('p', kind === 'experience' ? 'experience-org' : '', organization));
       if (record.description) {
         if (kind === 'experience') {
+          const summaryText = extractExperienceSummary(record.description);
+          const summaryEl = summaryText ? createElement('p', 'experience-summary', summaryText) : null;
           const descriptionBlock = createElement('div', 'experience-description');
+          descriptionBlock.id = `experience-details-${String(record.id || index).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
           renderSafeMarkdown(descriptionBlock, record.description);
-          if (descriptionBlock.childNodes.length) item.append(descriptionBlock);
+          if (descriptionBlock.childNodes.length) {
+            if (summaryEl) item.append(summaryEl);
+            item.append(descriptionBlock);
+            const toggleRow = createElement('div', 'experience-toggle-row');
+            const toggleButton = createElement('button', 'card-expand-toggle', 'View Details ↓');
+            toggleRow.append(toggleButton);
+            item.append(toggleRow);
+            bindExpandableCard(item, toggleButton, descriptionBlock, {
+              summaryElement: summaryEl,
+              collapsedLabel: 'View Details ↓',
+              expandedLabel: 'Show Less ↑'
+            });
+          }
         } else {
           item.append(createElement('small', '', record.description));
         }
@@ -2478,6 +2582,213 @@
     if (settingsChannel) settingsChannel.close();
   });
 
+  const VISITOR_COOKIE_NAME = 'kn_portfolio_vid';
+  const ANALYTICS_OPTOUT_KEY = 'kn_portfolio_analytics_optout';
+  const ANALYTICS_SESSION_KEY = 'kn_portfolio_visit_id';
+
+  function isAnalyticsOptedOut() {
+    const nav = typeof navigator !== 'undefined' ? navigator : (window && window.navigator);
+    if (nav && (nav.doNotTrack === '1' || nav.doNotTrack === 'yes')) return true;
+    if (window.doNotTrack === '1') return true;
+    try {
+      return Boolean(window.localStorage && window.localStorage.getItem(ANALYTICS_OPTOUT_KEY) === '1');
+    } catch {
+      return false;
+    }
+  }
+
+  function readFirstPartyCookie(name) {
+    try {
+      const cookies = String(document.cookie || '').split(';');
+      for (const entry of cookies) {
+        const eq = entry.indexOf('=');
+        if (eq === -1) continue;
+        const key = entry.slice(0, eq).trim();
+        if (key === name) {
+          const val = decodeURIComponent(entry.slice(eq + 1).trim());
+          if (/^[A-Za-z0-9_-]{16,64}$/.test(val)) return val;
+        }
+      }
+    } catch {
+      // Ignore cookie read error
+    }
+    return '';
+  }
+
+  function writeFirstPartyCookie(name, value, maxAgeSeconds) {
+    try {
+      const secureFlag = window.location && window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${name}=${encodeURIComponent(value)}; Max-Age=${maxAgeSeconds}; Path=/; SameSite=Lax${secureFlag}`;
+    } catch {
+      // Ignore cookie write error
+    }
+  }
+
+  function generateAnonymousId(prefix = 'vid_') {
+    if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+      return `${prefix}${globalThis.crypto.randomUUID().replace(/-/g, '')}`;
+    }
+    const bytes = [];
+    for (let i = 0; i < 16; i += 1) {
+      bytes.push(Math.floor(Math.random() * 256).toString(16).padStart(2, '0'));
+    }
+    return `${prefix}${bytes.join('')}`;
+  }
+
+  function getOrCreateAnonymousVisitorId() {
+    const existing = readFirstPartyCookie(VISITOR_COOKIE_NAME);
+    if (existing) {
+      writeFirstPartyCookie(VISITOR_COOKIE_NAME, existing, 31536000);
+      return existing;
+    }
+    const fresh = generateAnonymousId('vid_');
+    writeFirstPartyCookie(VISITOR_COOKIE_NAME, fresh, 31536000);
+    return fresh;
+  }
+
+  function getPageVisitToken() {
+    if (window.__portfolioAnalyticsVisitToken) return window.__portfolioAnalyticsVisitToken;
+    const token = generateAnonymousId('vst_');
+    window.__portfolioAnalyticsVisitToken = token;
+    return token;
+  }
+
+  function renderFooterPrivacyNotice() {
+    const copyright = document.getElementById('footerCopyright');
+    if (!copyright || !copyright.parentElement) return;
+    let notice = document.getElementById('footerPrivacyNotice');
+    if (!notice) {
+      notice = createElement('div', 'footer-privacy-note');
+      notice.id = 'footerPrivacyNotice';
+      copyright.parentElement.append(notice);
+    }
+    notice.replaceChildren();
+    const optedOut = isAnalyticsOptedOut();
+    notice.append(
+      createElement(
+        'span',
+        'footer-privacy-copy',
+        optedOut
+          ? 'Privacy-first analytics is paused on this browser (no IP or personal data collected).'
+          : 'Privacy-first analytics: anonymous browser ID only, no IP addresses or personal data stored.'
+      )
+    );
+    const toggleBtn = createElement(
+      'button',
+      'footer-privacy-toggle',
+      optedOut ? 'Enable anonymous analytics' : 'Opt out'
+    );
+    toggleBtn.type = 'button';
+    toggleBtn.addEventListener('click', () => {
+      try {
+        if (!window.localStorage) return;
+        if (isAnalyticsOptedOut()) {
+          window.localStorage.removeItem(ANALYTICS_OPTOUT_KEY);
+        } else {
+          window.localStorage.setItem(ANALYTICS_OPTOUT_KEY, '1');
+          writeFirstPartyCookie(VISITOR_COOKIE_NAME, '', 0);
+        }
+      } catch {
+        // Ignore storage failure
+      }
+      renderFooterPrivacyNotice();
+    });
+    notice.append(toggleBtn);
+  }
+
+  async function postAnalyticsEvent(payload) {
+    try {
+      const apiBase = window.PortfolioConfig && typeof window.PortfolioConfig.getApiBaseUrl === 'function'
+        ? window.PortfolioConfig.getApiBaseUrl()
+        : '';
+      if (!apiBase || typeof fetch !== 'function') return;
+      const res = await fetch(`${apiBase}/api/analytics/track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true
+      });
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        if (body && typeof body.visitor_id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(body.visitor_id)) {
+          writeFirstPartyCookie(VISITOR_COOKIE_NAME, body.visitor_id, 31536000);
+        }
+      }
+    } catch {
+      // Never block or surface analytics errors on the public site
+    }
+  }
+
+  function startSectionAnalyticsObserver(visitorId, publicPath) {
+    if (typeof IntersectionObserver !== 'function' || window.__portfolioSectionObserverStarted) return;
+    window.__portfolioSectionObserverStarted = true;
+    const seenSections = new Set();
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting || entry.intersectionRatio < 0.35) return;
+        const target = entry.target;
+        const rawKey = target.dataset && target.dataset.sectionId
+          ? target.dataset.sectionId
+          : (target.id || '');
+        const cleanSection = String(rawKey).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 64);
+        if (!cleanSection || seenSections.has(cleanSection)) return;
+        seenSections.add(cleanSection);
+        observer.unobserve(target);
+        if (isAnalyticsOptedOut()) return;
+        postAnalyticsEvent({
+          visitor_id: visitorId,
+          visit_id: `${getPageVisitToken()}_${cleanSection}`.slice(0, 64),
+          event_type: 'section_view',
+          path: publicPath,
+          section: cleanSection,
+          source: 'public'
+        });
+      });
+    }, { threshold: [0.35] });
+
+    document.querySelectorAll('#mainContent section.section').forEach((section) => {
+      if (!section.hidden) observer.observe(section);
+    });
+  }
+
+  function schedulePublicAnalytics() {
+    renderFooterPrivacyNotice();
+    const pathname = window.location && window.location.pathname ? window.location.pathname : '/';
+    if (/\/admin/i.test(pathname) || document.body && document.body.classList.contains('admin-page')) return;
+    if (isAnalyticsOptedOut()) return;
+    if (window.__portfolioAnalyticsPageTracked) return;
+    window.__portfolioAnalyticsPageTracked = true;
+
+    const trigger = () => {
+      if (isAnalyticsOptedOut()) return;
+      const visitorId = getOrCreateAnonymousVisitorId();
+      const visitId = getPageVisitToken();
+      try {
+        if (window.sessionStorage && window.sessionStorage.getItem(ANALYTICS_SESSION_KEY) === visitId) {
+          return;
+        }
+        if (window.sessionStorage) window.sessionStorage.setItem(ANALYTICS_SESSION_KEY, visitId);
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+      const cleanPath = pathname.length > 120 ? pathname.slice(0, 120) : (pathname || '/');
+      postAnalyticsEvent({
+        visitor_id: visitorId,
+        visit_id: visitId,
+        event_type: 'page_view',
+        path: cleanPath,
+        source: 'public'
+      });
+      startSectionAnalyticsObserver(visitorId, cleanPath);
+    };
+
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(trigger, { timeout: 2500 });
+    } else {
+      setTimeout(trigger, 0);
+    }
+  }
+
   window.PortfolioPublic = Object.freeze({ setProjects, setLearningEntries, setProfileImage, setContactImage, renderDynamicSections });
 
   setProjects(PortfolioSeedProjects);
@@ -2485,5 +2796,7 @@
   renderDynamicSections([], []);
   applySettings(window.PortfolioDefaultSettings || {});
   applyProjectFilter();
-  loadLocalPortfolio();
+  loadLocalPortfolio().finally(() => {
+    schedulePublicAnalytics();
+  });
 })();

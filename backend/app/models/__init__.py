@@ -1,3 +1,9 @@
+from app.models.analytics import (
+    AnalyticsDailyStat,
+    AnalyticsDailyVisitor,
+    AnalyticsSectionStat,
+    AnalyticsVisitor,
+)
 from app.models.auth import AdminSession, AdminUser, PasswordResetOtp, RateLimitBucket
 from app.models.portfolio import (
     Asset,
@@ -10,6 +16,10 @@ from app.models.portfolio import (
 )
 
 __all__ = [
+    "AnalyticsDailyStat",
+    "AnalyticsDailyVisitor",
+    "AnalyticsSectionStat",
+    "AnalyticsVisitor",
     "AdminUser",
     "AdminSession",
     "PasswordResetOtp",

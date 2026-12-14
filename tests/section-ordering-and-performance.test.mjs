@@ -583,7 +583,9 @@ test('Public portfolio applies unified global order across built-in and custom s
     isResearchEntry: () => false
   };
   win.fetch = async (url, options = {}) => {
-    apiPortfolioRequests.push({ url, cache: options.cache });
+    if (String(url).includes('/api/portfolio')) {
+      apiPortfolioRequests.push({ url, cache: options.cache });
+    }
     return { ok: true, status: 200, json: async () => structuredClone(remoteBundle) };
   };
 

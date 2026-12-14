@@ -9,6 +9,7 @@
 
   const tabLabels = new Map([
     ['overviewPanel', 'Overview'],
+    ['analyticsPanel', 'Visitor Analytics'],
     ['projectsPanel', 'Projects'],
     ['learningPanel', 'Learning'],
     ['sectionsPanel', 'Sections'],

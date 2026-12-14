@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from app.config import Settings, get_settings
 from app.database import get_engine, init_database
-from app.routers import auth, health, portfolio_admin, portfolio_public
+from app.routers import analytics, auth, health, portfolio_admin, portfolio_public
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
@@ -63,6 +63,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     application.include_router(health.router)
     application.include_router(auth.router)
+    application.include_router(analytics.router)
     application.include_router(portfolio_public.router)
     application.include_router(portfolio_admin.router)
     return application

@@ -172,7 +172,7 @@ function createMockElement(tagName = 'div', id = '') {
       for (const fn of list) fn(event);
     },
     click() {
-      el.dispatchEvent({ type: 'click', preventDefault() {}, currentTarget: el, target: el });
+      el.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {}, currentTarget: el, target: el });
     },
     closest() {
       return null;
@@ -655,8 +655,15 @@ test('Experience description supports >5,000-char multi-paragraph paste, save, r
 
   const timelineItems = pub.doc.getElementById('experienceTimeline').querySelectorAll('.experience-item');
   assert.equal(timelineItems.length, 1);
+  const toggleBtn = timelineItems[0].querySelector('.card-expand-toggle');
+  assert.ok(toggleBtn, 'Expected View Details toggle on public Experience card');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
   const renderedDescription = timelineItems[0].querySelector('.experience-description');
   assert.ok(renderedDescription, 'Expected .experience-description container on public Experience card');
+  assert.equal(renderedDescription.hidden, true, 'Experience description must start collapsed');
+  toggleBtn.click();
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(renderedDescription.hidden, false);
   assert.ok(renderedDescription.querySelectorAll('h4').length >= 2, 'Expected Markdown headings rendered as <h4>');
   assert.ok(renderedDescription.querySelectorAll('strong').length >= 1, 'Expected **bold** rendered as <strong>');
   assert.ok(renderedDescription.querySelectorAll('ul').length >= 1, 'Expected bullet items rendered as <ul>');
@@ -743,6 +750,9 @@ test('Public portfolio Experience renders Markdown safely (bold, italic, ul, ol,
 
   const desc1 = items1[0].querySelector('.experience-description');
   assert.ok(desc1);
+  assert.equal(desc1.hidden, true);
+  items1[0].querySelector('.card-expand-toggle').click();
+  assert.equal(desc1.hidden, false);
   assert.deepEqual(
     desc1.querySelectorAll('strong').map((el) => extractRenderedText(el)),
     ['Core Engineering Contributions', 'FastAPI', 'User Auth', 'bold verification']
@@ -778,6 +788,8 @@ test('Public portfolio Experience renders Markdown safely (bold, italic, ul, ol,
   // Backward compatibility: existing Machine Learning internship plain-text description renders cleanly
   const mlDesc = items1[1].querySelector('.experience-description');
   assert.ok(mlDesc);
+  items1[1].querySelector('.card-expand-toggle').click();
+  assert.equal(mlDesc.hidden, false);
   assert.equal(mlDesc.querySelectorAll('p').length, 1);
   assert.equal(mlDesc.querySelectorAll('em').length, 0, 'Snake_case underscores must not trigger italics');
   assert.equal(
@@ -791,6 +803,7 @@ test('Public portfolio Experience renders Markdown safely (bold, italic, ul, ol,
   const items2 = secondLoad.doc.getElementById('experienceTimeline').querySelectorAll('.experience-item');
   assert.equal(items2.length, 2);
   const desc2 = items2[0].querySelector('.experience-description');
+  items2[0].querySelector('.card-expand-toggle').click();
   assert.equal(desc2.querySelector('ul').querySelectorAll('li').length, 2);
   assert.equal(desc2.querySelector('ol').querySelectorAll('li').length, 2);
   assert.equal(desc2.querySelectorAll('strong').length, 4);

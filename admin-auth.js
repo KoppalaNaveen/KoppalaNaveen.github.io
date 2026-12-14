@@ -161,7 +161,13 @@
             researchScript.onload = () => {
               const contentScript = document.createElement('script');
               contentScript.src = 'portfolio-content-admin.js?v=admin-sections-2';
-              contentScript.onload = resolve;
+              contentScript.onload = () => {
+                const analyticsScript = document.createElement('script');
+                analyticsScript.src = 'portfolio-analytics-admin.js?v=analytics-1';
+                analyticsScript.onload = resolve;
+                analyticsScript.onerror = () => reject(new Error('The Visitor Analytics module could not be loaded.'));
+                document.body.append(analyticsScript);
+              };
               contentScript.onerror = () => reject(new Error('The portfolio content management module could not be loaded.'));
               document.body.append(contentScript);
             };

@@ -1716,6 +1716,31 @@
     }, { requireAuth: true });
   }
 
+  function buildAnalyticsQuery(params = {}) {
+    const query = new URLSearchParams();
+    if (params.days !== undefined && params.days !== null) {
+      query.set('days', String(params.days));
+    }
+    if (params.startDate) query.set('start_date', String(params.startDate));
+    if (params.endDate) query.set('end_date', String(params.endDate));
+    const qs = query.toString();
+    return qs ? `?${qs}` : '';
+  }
+
+  async function getAnalyticsOverview(params = {}) {
+    return apiFetch(`/api/admin/analytics/overview${buildAnalyticsQuery(params)}`, {
+      method: 'GET',
+      cache: 'no-store'
+    }, { requireAuth: true });
+  }
+
+  async function getDailyAnalytics(params = {}) {
+    return apiFetch(`/api/admin/analytics/daily${buildAnalyticsQuery(params)}`, {
+      method: 'GET',
+      cache: 'no-store'
+    }, { requireAuth: true });
+  }
+
   global.PortfolioStore = Object.freeze({
     initialize: delegate('initialize'),
     listProjects: delegate('listProjects'),
@@ -1768,6 +1793,8 @@
     computeMovedOrder,
     invalidateRemoteCache,
     exportLocalIndexedDbSnapshot,
-    migrateBackupToBackend
+    migrateBackupToBackend,
+    getAnalyticsOverview,
+    getDailyAnalytics
   });
 })(window);
