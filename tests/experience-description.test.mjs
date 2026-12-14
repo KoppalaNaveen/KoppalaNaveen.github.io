@@ -238,6 +238,8 @@ function createDom(locationHref) {
     documentElement: root,
     activeElement: null,
     getElementById(id) {
+      const found = root.querySelectorAll(`#${id}`)[0];
+      if (found) return found;
       if (byId.has(id)) return byId.get(id);
       const created = createMockElement('div', id);
       byId.set(id, created);
@@ -655,15 +657,21 @@ test('Experience description supports >5,000-char multi-paragraph paste, save, r
 
   const timelineItems = pub.doc.getElementById('experienceTimeline').querySelectorAll('.experience-item');
   assert.equal(timelineItems.length, 1);
+  assert.equal(timelineItems[0].querySelectorAll('.experience-description').length, 0, 'Original Experience card must remain compact without inline full description');
+  const summaryEl = timelineItems[0].querySelector('.experience-summary');
+  assert.ok(summaryEl, 'Expected short summary inside compact Experience card');
   const toggleBtn = timelineItems[0].querySelector('.card-expand-toggle');
-  assert.ok(toggleBtn, 'Expected View Details toggle on public Experience card');
-  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
-  const renderedDescription = timelineItems[0].querySelector('.experience-description');
-  assert.ok(renderedDescription, 'Expected .experience-description container on public Experience card');
-  assert.equal(renderedDescription.hidden, true, 'Experience description must start collapsed');
+  assert.ok(toggleBtn, 'Expected View Details button on public Experience card');
+  assert.equal(toggleBtn.getAttribute('aria-haspopup'), 'dialog');
   toggleBtn.click();
-  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
-  assert.equal(renderedDescription.hidden, false);
+
+  const modalOverlay = pub.doc.getElementById('portfolioDetailsModal');
+  assert.ok(modalOverlay && modalOverlay.hidden === false, 'Expected centered details modal to open');
+  assert.equal(pub.doc.body.style.overflow, 'hidden');
+  assert.equal(timelineItems[0].querySelectorAll('.experience-description').length, 0, 'Original card must not expand inline when modal opens');
+
+  const renderedDescription = modalOverlay.querySelector('.experience-description');
+  assert.ok(renderedDescription, 'Expected .experience-description inside modal body');
   assert.ok(renderedDescription.querySelectorAll('h4').length >= 2, 'Expected Markdown headings rendered as <h4>');
   assert.ok(renderedDescription.querySelectorAll('strong').length >= 1, 'Expected **bold** rendered as <strong>');
   assert.ok(renderedDescription.querySelectorAll('ul').length >= 1, 'Expected bullet items rendered as <ul>');
@@ -674,18 +682,21 @@ test('Experience description supports >5,000-char multi-paragraph paste, save, r
   assert.ok(fullRenderedText.includes('Paragraph 32:'));
   assert.ok(fullRenderedText.includes('Bullet 32.2:'));
   assert.ok(fullRenderedText.includes('Final evaluation: Completed all milestones ahead of schedule — 100% verified.'));
+  pub.doc.getElementById('portfolioDetailsModalClose').click();
+  assert.equal(modalOverlay.hidden, true);
+  assert.equal(pub.doc.body.style.overflow, '');
 
-  // 4. Confirm public-redesign.css styles .experience-description Markdown typography and lists cleanly
+  // 4. Confirm public-redesign.css styles .experience-description and centered details modal cleanly
   const publicCss = loadFile('public-redesign.css');
   assert.match(
     publicCss,
-    /body\.public-portfolio\s+\.experience-item\s+\.experience-description\s+ul,\s*body\.public-portfolio\s+\.experience-item\s+\.experience-description\s+ol/s,
-    'Public Experience description must style bullet and numbered lists cleanly'
+    /body\.public-portfolio\s+\.experience-item\s+\.experience-description\s+ul,[^\{]*body\.public-portfolio\s+\.details-modal-body\s+\.experience-description\s+ol/s,
+    'Experience description and modal must style bullet and numbered lists cleanly'
   );
   assert.match(
     publicCss,
-    /body\.public-portfolio\s+\.experience-item\s+\.experience-description\s+p\s*\{[^}]*font-weight:\s*400;/s,
-    'Public Experience description paragraphs must use light-theme body weight instead of inheriting org title weight'
+    /body\.public-portfolio\s+\.details-modal-overlay\s*\{[^}]*position:\s*fixed;[^}]*display:\s*grid;[^}]*place-items:\s*center;/s,
+    'Shared details modal overlay must center cleanly in the viewport'
   );
 });
 
@@ -748,11 +759,12 @@ test('Public portfolio Experience renders Markdown safely (bold, italic, ul, ol,
   const items1 = firstLoad.doc.getElementById('experienceTimeline').querySelectorAll('.experience-item');
   assert.equal(items1.length, 2);
 
-  const desc1 = items1[0].querySelector('.experience-description');
-  assert.ok(desc1);
-  assert.equal(desc1.hidden, true);
+  assert.equal(items1[0].querySelectorAll('.experience-description').length, 0);
   items1[0].querySelector('.card-expand-toggle').click();
-  assert.equal(desc1.hidden, false);
+  const modal1 = firstLoad.doc.getElementById('portfolioDetailsModal');
+  assert.equal(modal1.hidden, false);
+  const desc1 = modal1.querySelector('.experience-description');
+  assert.ok(desc1);
   assert.deepEqual(
     desc1.querySelectorAll('strong').map((el) => extractRenderedText(el)),
     ['Core Engineering Contributions', 'FastAPI', 'User Auth', 'bold verification']
@@ -785,11 +797,11 @@ test('Public portfolio Experience renders Markdown safely (bold, italic, ul, ol,
   assert.ok(renderedPlain.includes('<script>window.__xss = true;</script>'));
   assert.ok(renderedPlain.includes('<img src="x" onerror="alert(1)">'));
 
-  // Backward compatibility: existing Machine Learning internship plain-text description renders cleanly
-  const mlDesc = items1[1].querySelector('.experience-description');
-  assert.ok(mlDesc);
+  // Backward compatibility: existing Machine Learning internship plain-text description renders cleanly in modal
+  firstLoad.doc.getElementById('portfolioDetailsModalClose').click();
   items1[1].querySelector('.card-expand-toggle').click();
-  assert.equal(mlDesc.hidden, false);
+  const mlDesc = modal1.querySelector('.experience-description');
+  assert.ok(mlDesc);
   assert.equal(mlDesc.querySelectorAll('p').length, 1);
   assert.equal(mlDesc.querySelectorAll('em').length, 0, 'Snake_case underscores must not trigger italics');
   assert.equal(
@@ -802,8 +814,8 @@ test('Public portfolio Experience renders Markdown safely (bold, italic, ul, ol,
   await new Promise((r) => setTimeout(r, 30));
   const items2 = secondLoad.doc.getElementById('experienceTimeline').querySelectorAll('.experience-item');
   assert.equal(items2.length, 2);
-  const desc2 = items2[0].querySelector('.experience-description');
   items2[0].querySelector('.card-expand-toggle').click();
+  const desc2 = secondLoad.doc.getElementById('portfolioDetailsModal').querySelector('.experience-description');
   assert.equal(desc2.querySelector('ul').querySelectorAll('li').length, 2);
   assert.equal(desc2.querySelector('ol').querySelectorAll('li').length, 2);
   assert.equal(desc2.querySelectorAll('strong').length, 4);

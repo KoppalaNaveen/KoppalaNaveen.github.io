@@ -262,6 +262,7 @@
     const now = new Date().toISOString();
     const section = {
       id: makeId('section'),
+      sectionKind: 'builtin',
       title: 'Research & Publications',
       description: '',
       type: 'Research',
@@ -288,7 +289,12 @@
     const section = researchSections().find((item) => item.id === activeSectionId);
     if (!section) return;
     try {
-      await PortfolioStore.saveSection({ ...section, published: !section.published, updatedAt: new Date().toISOString() });
+      await PortfolioStore.saveSection({
+        ...section,
+        sectionKind: 'builtin',
+        published: !section.published,
+        updatedAt: new Date().toISOString()
+      });
       await refreshData(section.id);
       notify(section.published ? 'Research section unpublished.' : 'Research section published.', false);
     } catch (error) {

@@ -450,3 +450,93 @@ def test_experience_long_description_roundtrip_without_truncation(
     public_desc = public_get.json()["settings"]["experience"][0]["description"]
     assert public_desc == long_description
     assert len(public_desc) == len(long_description)
+
+
+def test_research_section_never_duplicates_or_enters_custom_order(
+    client: TestClient,
+    admin_user: AdminUser,
+) -> None:
+    headers = _login_headers(client, admin_user)
+
+    # Create Research section omitting sectionKind (legacy behavior) plus genuine custom section
+    res_research = client.put(
+        "/api/admin/sections/sec-research-main",
+        headers=headers,
+        json={
+            "id": "sec-research-main",
+            "title": "Research & Publications",
+            "type": "Research",
+            "displayOrder": 1,
+            "published": True,
+        },
+    )
+    assert res_research.status_code == 200
+    assert res_research.json()["sectionKind"] == "builtin"
+
+    res_cert = client.put(
+        "/api/admin/sections/sec-cert-1",
+        headers=headers,
+        json={
+            "id": "sec-cert-1",
+            "sectionKind": "custom",
+            "title": "Cerifications",
+            "type": "Certification",
+            "displayOrder": 0,
+            "published": True,
+        },
+    )
+    assert res_cert.status_code == 200
+    assert res_cert.json()["sectionKind"] == "custom"
+
+    # Save paper inside the Research section
+    paper_res = client.put(
+        "/api/admin/section-entries/paper-s2s",
+        headers=headers,
+        json={
+            "id": "paper-s2s",
+            "sectionId": "sec-research-main",
+            "title": "Square2Sanctuary: Your Personalized House Plan Generator",
+            "shortDescription": "Full abstract preserved intact.",
+            "published": True,
+            "displayOrder": 0,
+        },
+    )
+    assert paper_res.status_code == 200
+
+    # Reordering sections strips any stale custom:<research_id> while keeping Cerifications intact
+    order_res = client.put(
+        "/api/admin/sections/order",
+        headers=headers,
+        json={
+            "sectionOrder": [
+                "builtin:hero",
+                "builtin:about",
+                "builtin:skills",
+                "builtin:services",
+                "builtin:projects",
+                "builtin:research",
+                "custom:sec-cert-1",
+                "custom:sec-research-main",
+                "builtin:experience",
+                "builtin:education",
+                "builtin:resume",
+                "builtin:contact",
+                "builtin:footer",
+                "builtin:learning",
+            ],
+            "builtInSectionOrder": [],
+            "customSectionOrder": ["sec-cert-1"],
+        },
+    )
+    assert order_res.status_code == 200
+    body = order_res.json()
+    assert "custom:sec-research-main" not in body["sectionOrder"]
+    assert "custom:sec-cert-1" in body["sectionOrder"]
+    assert body["customSectionOrder"] == ["sec-cert-1"]
+
+    bundle = client.get("/api/portfolio").json()
+    sec_kinds = {sec["id"]: sec["sectionKind"] for sec in bundle["sections"]}
+    assert sec_kinds["sec-research-main"] == "builtin"
+    assert sec_kinds["sec-cert-1"] == "custom"
+    assert len(bundle["sectionEntries"]) == 1
+    assert bundle["sectionEntries"][0]["title"] == "Square2Sanctuary: Your Personalized House Plan Generator"

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import hashlib
 import io
+import re
 from typing import Any, Optional
 
 from fastapi import HTTPException, status
@@ -76,6 +77,27 @@ def normalize_builtin_section_order(
     return [*active, *archived]
 
 
+RESEARCH_TITLE_RE = re.compile(r"\b(research|publication|publications)\b", re.IGNORECASE)
+RESEARCH_SECTION_TYPES = {"research", "publication"}
+
+
+def is_research_section_record(sec: Any) -> bool:
+    if sec is None:
+        return False
+    sec_type = (sec.get("type") if isinstance(sec, dict) else sec.type) or ""
+    sec_title = (sec.get("title") if isinstance(sec, dict) else sec.title) or ""
+    if str(sec_type).strip().lower() in RESEARCH_SECTION_TYPES:
+        return True
+    return bool(RESEARCH_TITLE_RE.search(str(sec_title).strip()))
+
+
+def is_custom_section_record(sec: Any) -> bool:
+    if sec is None or is_research_section_record(sec):
+        return False
+    sec_kind = (sec.get("sectionKind") if isinstance(sec, dict) else sec.section_kind) or "custom"
+    return sec_kind == "custom"
+
+
 def normalize_global_section_order(
     raw_section_order: Any,
     raw_builtin_order: Any,
@@ -88,10 +110,6 @@ def normalize_global_section_order(
     def _sec_id(sec: Any) -> str:
         return sec["id"] if isinstance(sec, dict) else sec.id
 
-    def _sec_kind(sec: Any) -> str:
-        val = sec.get("sectionKind") if isinstance(sec, dict) else sec.section_kind
-        return val or "custom"
-
     def _sec_order(sec: Any) -> int:
         val = sec.get("displayOrder") if isinstance(sec, dict) else sec.display_order
         return int(val) if isinstance(val, int) else 0
@@ -101,7 +119,7 @@ def normalize_global_section_order(
         return str(val or "")
 
     sorted_custom = sorted(
-        [s for s in custom_sections if _sec_kind(s) == "custom"],
+        [s for s in custom_sections if is_custom_section_record(s)],
         key=lambda s: (_sec_order(s), _sec_title(s)),
     )
     custom_ids = [_sec_id(s) for s in sorted_custom]
@@ -268,10 +286,11 @@ def serialize_learning(entry: LearningEntry) -> dict[str, Any]:
 
 
 def serialize_section(section: Section) -> dict[str, Any]:
+    effective_kind = "builtin" if is_research_section_record(section) else section.section_kind
     return {
         **(section.extra_data or {}),
         "id": section.id,
-        "sectionKind": section.section_kind,
+        "sectionKind": effective_kind,
         "title": section.title,
         "description": section.description,
         "heading": section.heading,
@@ -502,7 +521,7 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
             {
                 **(row.get("extra_data") or {}),
                 "id": row["id"],
-                "sectionKind": row.get("section_kind") or "custom",
+                "sectionKind": "builtin" if is_research_section_record(row) else (row.get("section_kind") or "custom"),
                 "title": row["title"],
                 "description": row.get("description") or "",
                 "heading": row.get("heading") or "",
@@ -538,7 +557,13 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
         if not include_unpublished:
             archived = set((settings_data or {}).get("archivedPortfolioSections") or [])
             published_section_ids = {
-                sec["id"] for sec in sections if f"custom:{sec['id']}" not in archived
+                sec["id"]
+                for sec in sections
+                if (
+                    "builtin:research" not in archived
+                    if is_research_section_record(sec)
+                    else f"custom:{sec['id']}" not in archived
+                )
             }
             sections = [sec for sec in sections if sec["id"] in published_section_ids]
             section_entries = [entry for entry in section_entries if entry["sectionId"] in published_section_ids]
@@ -613,10 +638,15 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
         settings_data["builtInSectionOrder"] = global_order["builtIn"]
 
     if not include_unpublished:
-        published_section_ids = {sec.id for sec in section_rows}
         archived = set((settings_data or {}).get("archivedPortfolioSections") or [])
         published_section_ids = {
-            sid for sid in published_section_ids if f"custom:{sid}" not in archived
+            sec.id
+            for sec in section_rows
+            if (
+                "builtin:research" not in archived
+                if is_research_section_record(sec)
+                else f"custom:{sec.id}" not in archived
+            )
         }
         section_rows = [sec for sec in section_rows if sec.id in published_section_ids]
         entry_rows = [entry for entry in entry_rows if entry.section_id in published_section_ids]
@@ -770,7 +800,11 @@ def upsert_section(db: Session, payload: SectionPayload) -> dict[str, Any]:
     raw = payload.model_dump()
     extra = {k: v for k, v in raw.items() if k not in known_keys}
 
-    existing.section_kind = payload.sectionKind or "custom"
+    existing.section_kind = (
+        "builtin"
+        if is_research_section_record({"type": payload.type, "title": payload.title})
+        else (payload.sectionKind or "custom")
+    )
     existing.title = payload.title.strip()
     existing.description = payload.description
     existing.heading = payload.heading
@@ -819,7 +853,8 @@ def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> di
     }
 
     all_sections = list(db.scalars(select(Section).order_by(Section.display_order.asc(), Section.title.asc())))
-    custom_sections_by_id = {sec.id: sec for sec in all_sections if (sec.section_kind or "custom") == "custom"}
+    research_section_ids = {sec.id for sec in all_sections if is_research_section_record(sec)}
+    custom_sections_by_id = {sec.id: sec for sec in all_sections if is_custom_section_record(sec)}
 
     for section_id in payload.builtInSectionOrder:
         if section_id not in ALLOWED_BUILTIN_SECTION_IDS:
@@ -829,6 +864,8 @@ def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> di
             )
     for custom_id in payload.customSectionOrder:
         if custom_id not in custom_sections_by_id:
+            if custom_id in research_section_ids:
+                continue
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Unknown custom section ID: {custom_id}",
@@ -849,6 +886,8 @@ def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> di
             elif key.startswith("custom:"):
                 cid = key[len("custom:") :]
                 if cid not in custom_sections_by_id:
+                    if cid in research_section_ids:
+                        continue
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail=f"Unknown custom section ID: {cid}",

@@ -938,9 +938,12 @@
 
   function isCustomSectionRecord(section) {
     if (!section) return false;
+    if (global.PortfolioResearch && global.PortfolioResearch.isResearchSection && global.PortfolioResearch.isResearchSection(section)) {
+      return false;
+    }
     if (section.sectionKind === 'custom') return true;
     if (section.sectionKind) return false;
-    return !(global.PortfolioResearch && global.PortfolioResearch.isResearchSection && global.PortfolioResearch.isResearchSection(section));
+    return true;
   }
 
   /** Computes one canonical global ordering across built-in and custom sections. */

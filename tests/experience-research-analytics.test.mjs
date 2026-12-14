@@ -57,8 +57,10 @@ function createMockElement(tagName = 'div', id = '') {
     checked: false,
     name: '',
     colSpan: 1,
+    scrollTop: 0,
+    tabIndex: 0,
     dataset: {},
-    style: { setProperty() {} },
+    style: { overflow: '', setProperty() {} },
     children,
     childNodes: children,
     parentElement: null,
@@ -66,6 +68,9 @@ function createMockElement(tagName = 'div', id = '') {
     classList: null,
     get childElementCount() {
       return children.filter((c) => c && c.tagName).length;
+    },
+    get options() {
+      return children;
     },
     setAttribute(name, val) {
       const str = String(val);
@@ -160,6 +165,9 @@ function createMockElement(tagName = 'div', id = '') {
       if (!el._fallbackChildren) el._fallbackChildren = new Map();
       if (!el._fallbackChildren.has(selector)) el._fallbackChildren.set(selector, createMockElement('div'));
       return el._fallbackChildren.get(selector);
+    },
+    focus() {
+      if (el._ownerDoc) el._ownerDoc.activeElement = el;
     }
   };
   el.classList = createClassList(el);
@@ -187,6 +195,7 @@ function createPublicDom(urlHref = 'https://koppalanaveen.github.io/') {
   const register = (node) => {
     body.append(node);
     const indexIds = (n) => {
+      n._ownerDoc = doc;
       if (n.id) byId.set(n.id, n);
       for (const c of n.children || []) if (c.tagName) indexIds(c);
     };
@@ -198,6 +207,7 @@ function createPublicDom(urlHref = 'https://koppalanaveen.github.io/') {
     head,
     body,
     documentElement: root,
+    activeElement: null,
     get cookie() {
       return cookieJar;
     },
@@ -213,13 +223,17 @@ function createPublicDom(urlHref = 'https://koppalanaveen.github.io/') {
       cookieJar = next.join('; ');
     },
     getElementById(id) {
+      const found = root.querySelectorAll(`#${id}`)[0];
+      if (found) return found;
       if (byId.has(id)) return byId.get(id);
       const node = createMockElement('div', id);
       register(node);
       return node;
     },
     createElement(tag) {
-      return createMockElement(tag);
+      const created = createMockElement(tag);
+      created._ownerDoc = doc;
+      return created;
     },
     createTextNode(text) {
       return { nodeType: 3, textContent: String(text), children: [] };
@@ -237,6 +251,9 @@ function createPublicDom(urlHref = 'https://koppalanaveen.github.io/') {
     addEventListener(type, fn) {
       if (!listeners.has(`doc:${type}`)) listeners.set(`doc:${type}`, []);
       listeners.get(`doc:${type}`).push(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of listeners.get(`doc:${event.type}`) || []) fn(event);
     }
   };
 
@@ -431,65 +448,81 @@ test('Experience and Research cards render compact initially and expand/collapse
   vm.runInContext(loadScript('portfolio-public.js'), sandbox);
   await new Promise((r) => setTimeout(r, 40));
 
-  // Verify Experience cards start collapsed cleanly
+  // Verify Experience cards start compact cleanly without inline full description
   const expItems = doc.getElementById('experienceTimeline').querySelectorAll('.experience-item');
   assert.equal(expItems.length, 2);
   const expSummary1 = expItems[0].querySelector('.experience-summary');
-  const expFull1 = expItems[0].querySelector('.experience-description');
   const expBtn1 = expItems[0].querySelector('.card-expand-toggle');
   const expBtn2 = expItems[1].querySelector('.card-expand-toggle');
-  const expFull2 = expItems[1].querySelector('.experience-description');
 
   assert.ok(expSummary1 && !expSummary1.hidden);
   assert.ok(extractText(expSummary1).includes('Infosys Springboard Virtual Internship 7.0'));
-  assert.equal(expFull1.hidden, true);
-  assert.equal(expBtn1.textContent, 'View Details ↓');
-  assert.equal(expBtn1.getAttribute('aria-expanded'), 'false');
-  assert.equal(expFull2.hidden, true);
+  assert.equal(expItems[0].querySelectorAll('.experience-description').length, 0);
+  assert.equal(expBtn1.textContent, 'View Details');
+  assert.equal(expBtn1.getAttribute('aria-haspopup'), 'dialog');
 
-  // Expanding card 1 shows Markdown bullets & technologies without expanding card 2
+  // Clicking View Details opens centered shared modal without expanding card 1 or 2 inline
   expBtn1.click();
-  assert.equal(expFull1.hidden, false);
-  assert.equal(expSummary1.hidden, true);
-  assert.equal(expBtn1.getAttribute('aria-expanded'), 'true');
-  assert.equal(expBtn1.textContent, 'Show Less ↑');
-  assert.equal(expFull1.querySelectorAll('li').length, 2);
-  assert.ok(extractText(expFull1).includes('Technologies: Python, FastAPI, PostgreSQL, JavaScript'));
-  assert.equal(expFull2.hidden, true);
+  const modal = doc.getElementById('portfolioDetailsModal');
+  const dialog = modal.querySelector('.details-modal');
+  assert.ok(modal && modal.hidden === false);
+  assert.equal(dialog.getAttribute('role'), 'dialog');
+  assert.equal(dialog.getAttribute('aria-modal'), 'true');
+  assert.equal(doc.documentElement.style.overflow, 'hidden');
+  assert.equal(doc.body.style.overflow, 'hidden');
+  assert.equal(doc.activeElement, doc.getElementById('portfolioDetailsModalClose'));
+  assert.equal(expItems[0].querySelectorAll('.experience-description').length, 0, 'Experience card must remain compact inline');
+  assert.equal(doc.getElementById('portfolioDetailsModalTitle').textContent, 'Full-Stack Development Intern');
+  assert.equal(doc.getElementById('portfolioDetailsModalSubtitle').textContent, 'Infosys Springboard');
+  assert.equal(modal.querySelectorAll('li').length, 2);
+  assert.ok(extractText(modal).includes('Technologies: Python, FastAPI, PostgreSQL, JavaScript'));
 
-  // Collapsing card 1 restores summary
-  expBtn1.click();
-  assert.equal(expFull1.hidden, true);
-  assert.equal(expSummary1.hidden, false);
-  assert.equal(expBtn1.getAttribute('aria-expanded'), 'false');
+  // Closing via Escape restores background scroll and focus to trigger button
+  doc.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} });
+  assert.equal(modal.hidden, true);
+  assert.equal(doc.documentElement.style.overflow, '');
+  assert.equal(doc.body.style.overflow, '');
+  assert.equal(doc.activeElement, expBtn1);
 
-  // Verify Research cards start compact (title + year/paperType + View Details only)
+  // Verify Research cards start compact (title + year/paperType + View Details only, single Research section)
+  const researchSections = doc.getElementById('dynamicSectionsMount').querySelectorAll('.is-research-section');
+  assert.equal(researchSections.length, 1);
+  assert.equal(researchSections[0].dataset.builtinSection, 'research');
+  assert.equal(researchSections[0].dataset.dynamicCustomSection, undefined);
+
   const researchCards = doc.getElementById('dynamicSectionsMount').querySelectorAll('.research-paper-card');
   assert.equal(researchCards.length, 2);
   const paper1Meta = researchCards[0].querySelector('.research-compact-meta');
-  const paper1Panel = researchCards[0].querySelector('.research-details-panel');
   const paper1Btn = researchCards[0].querySelector('.card-expand-toggle');
-  const paper2Panel = researchCards[1].querySelector('.research-details-panel');
   assert.equal(extractText(paper1Meta), '2026 · Journal');
-  assert.equal(paper1Panel.hidden, true);
-  assert.equal(paper2Panel.hidden, true);
-  assert.equal(paper1Btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(researchCards[0].querySelectorAll('.research-abstract-block').length, 0, 'Abstract must not render inline');
+  assert.equal(researchCards[0].querySelectorAll('.dynamic-meta-list').length, 0, 'Metadata grid must not render inline');
+  assert.equal(researchCards[0].querySelectorAll('.dynamic-entry-links').length, 0, 'Links must not render inline');
 
-  // Expand paper 1 -> abstract, authors, Scopus & publisher links revealed; paper 2 remains collapsed
+  // Clicking Research View Details opens the SAME centered modal with complete abstract, metadata & links
   paper1Btn.click();
-  assert.equal(paper1Panel.hidden, false);
-  assert.equal(paper2Panel.hidden, true);
-  assert.equal(paper1Btn.getAttribute('aria-expanded'), 'true');
-  assert.equal(paper1Btn.textContent, 'Show Less ↑');
-  assert.ok(extractText(paper1Panel).includes('Automated floor plan optimization'));
-  assert.ok(extractText(paper1Panel).includes('Ravi Kumar Tenali, Koppala Naveen'));
-  const linkLabels = paper1Panel.querySelector('.dynamic-entry-links').querySelectorAll('a').map((a) => a.textContent);
+  assert.equal(doc.querySelectorAll('#portfolioDetailsModal').length, 1, 'Must reuse single shared modal element');
+  assert.equal(modal.hidden, false);
+  assert.equal(doc.getElementById('portfolioDetailsModalTitle').textContent, 'Square2Sanctuary: Your Personalized House Plan Generator');
+  assert.ok(extractText(modal).includes('Automated floor plan optimization'));
+  assert.ok(extractText(modal).includes('Ravi Kumar Tenali, Koppala Naveen'));
+  const linkLabels = modal.querySelector('.dynamic-entry-links').querySelectorAll('a').map((a) => a.textContent);
   assert.ok(linkLabels.includes('View publication'));
   assert.ok(linkLabels.includes('Scopus document'));
+  assert.equal(researchCards[0].querySelectorAll('.research-abstract-block').length, 0, 'Paper card remains compact while modal is open');
 
-  // Clicking card 1 again collapses it
-  paper1Btn.click();
-  assert.equal(paper1Panel.hidden, true);
+  // Backdrop click closes modal cleanly
+  modal.querySelector('.details-modal-backdrop').click();
+  assert.equal(modal.hidden, true);
+  assert.equal(doc.body.style.overflow, '');
+
+  // Clicking second Research card opens its independent details via footer Done close button
+  researchCards[1].querySelector('.card-expand-toggle').click();
+  assert.equal(modal.hidden, false);
+  assert.equal(doc.getElementById('portfolioDetailsModalTitle').textContent, 'Secondary Research Study');
+  doc.getElementById('portfolioDetailsModalDone').click();
+  assert.equal(modal.hidden, true);
+  void expBtn2;
 
   // Verify non-blocking analytics fired cleanly once (without duplicating on settings event)
   assert.equal(trackCalls.length, 1);
@@ -715,4 +748,163 @@ test('Admin Analytics panel loads aggregated metrics, supports date filters, and
   assert.equal(doc.getElementById('analyticsMonthlyTableBody').querySelectorAll('tr').length, 1);
   assert.equal(doc.getElementById('analyticsTopSectionsList').querySelectorAll('li').length, 1);
   assert.ok(rangeForm);
+});
+
+test('Research & Publications section with legacy sectionKind="custom" is classified as built-in everywhere and never duplicates Custom Sections', async () => {
+  const { win, doc } = createPublicDom();
+  const settingsData = {
+    sectionOrder: [
+      'builtin:hero',
+      'builtin:projects',
+      'builtin:research',
+      'custom:section-cert-1',
+      'custom:section-research-legacy'
+    ],
+    archivedPortfolioSections: ['builtin:learning'],
+    hiddenPortfolioSections: []
+  };
+  const sectionsData = [
+    {
+      id: 'section-research-legacy',
+      sectionKind: 'custom',
+      title: 'Research & Publications',
+      type: 'Research',
+      published: true,
+      displayOrder: 1
+    },
+    {
+      id: 'section-cert-1',
+      sectionKind: 'custom',
+      title: 'Cerifications',
+      type: 'Certification',
+      published: true,
+      displayOrder: 7
+    }
+  ];
+  const entriesData = [
+    {
+      id: 'research-paper-1',
+      sectionId: 'section-research-legacy',
+      title: 'Square2Sanctuary: Your Personalized House Plan Generator',
+      shortDescription: 'Original research paper preserved intact.',
+      details: { authors: 'Naveen K', publicationYear: '2026', paperType: 'Journal' },
+      published: true,
+      displayOrder: 0
+    }
+  ];
+
+  win.PortfolioConfig = { isCentralizedEnabled: () => false, getApiBaseUrl: () => '' };
+  win.PortfolioDefaultSettings = {};
+  win.PortfolioSeedProjects = [];
+  const sandbox = vm.createContext({
+    window: win,
+    document: doc,
+    navigator: win.navigator,
+    PortfolioDefaultSettings: win.PortfolioDefaultSettings,
+    PortfolioSeedProjects: [],
+    PortfolioConfig: win.PortfolioConfig,
+    URL,
+    Blob,
+    console,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask
+  });
+  vm.runInContext(loadScript('portfolio-research.js'), sandbox);
+  vm.runInContext(loadScript('portfolio-store.js'), sandbox);
+
+  const normalized = win.PortfolioStore.normalizeGlobalSectionOrder(
+    settingsData.sectionOrder,
+    [],
+    sectionsData,
+    settingsData.archivedPortfolioSections
+  );
+  assert.equal(normalized.all.includes('custom:section-research-legacy'), false);
+  assert.equal(normalized.all.includes('custom:section-cert-1'), true);
+  assert.equal(normalized.all.includes('builtin:research'), true);
+
+  // Verify portfolio-sections-admin renders ONLY Cerifications in Custom Sections
+  for (const id of [
+    'sectionsPanel',
+    'managedSections',
+    'customSectionsSummary',
+    'deleteSectionSelect',
+    'deleteSectionStatus',
+    'deleteSectionAction',
+    'reviewDeleteSectionButton',
+    'allSectionsCount',
+    'visibleSectionsCount',
+    'invisibleSectionsCount',
+    'archivedSectionsCount',
+    'archivePortfolioSectionButton',
+    'portfolioSectionArchiveStatus',
+    'managedSectionEntries',
+    'archiveSectionDialog',
+    'deleteSectionDialog',
+    'sectionPublicationDialog',
+    'sectionEditorDialog',
+    'sectionEntryEditorDialog',
+    'sectionPreviewDialog',
+    'sectionForm',
+    'sectionEntryForm'
+  ]) {
+    doc.getElementById(id);
+  }
+  const admStore = {
+    listSections: async () => structuredClone(sectionsData),
+    listSectionEntries: async () => structuredClone(entriesData),
+    getPortfolioSettings: async () => structuredClone(settingsData),
+    getAsset: async () => null,
+    normalizeGlobalSectionOrder: win.PortfolioStore.normalizeGlobalSectionOrder,
+    formatSectionSerial: win.PortfolioStore.formatSectionSerial
+  };
+  const admDoc = {
+    ...doc,
+    getElementById(id) {
+      const el = doc.getElementById(id);
+      el.showModal = () => {};
+      el.close = () => {};
+      return el;
+    },
+    querySelectorAll: (sel) => doc.querySelectorAll(sel),
+    querySelector: (sel) => doc.querySelector(sel)
+  };
+  const sectionsAdminSandbox = vm.createContext({
+    window: { ...win, PortfolioStore: admStore, PortfolioResearch: win.PortfolioResearch },
+    document: admDoc,
+    PortfolioStore: admStore,
+    PortfolioResearch: win.PortfolioResearch,
+    FormData: class { constructor() {} get() { return ''; } },
+    Option: class { constructor(text = '', value = '') { this.text = text; this.value = value; } },
+    URL,
+    console,
+    setTimeout,
+    clearTimeout
+  });
+  // Ensure optional event bindings in portfolio-sections-admin have elements
+  for (const id of [
+    'addSectionButton', 'addSectionEntryButton', 'sectionCoverInput',
+    'openDeleteSectionDialogButton', 'cancelDeleteSectionButton', 'reviewDeleteSectionButton',
+    'archivePortfolioSectionButton', 'cancelArchiveSectionButton', 'confirmArchiveSectionButton',
+    'cancelSectionPublicationButton', 'confirmSectionPublicationButton', 'backToSectionsButton',
+    'backToPortfolioSectionsButton', 'closeSectionPreviewButton', 'deleteSectionFromDetailButton',
+    'toggleSectionPublicationButton'
+  ]) {
+    admDoc.getElementById(id);
+  }
+  const customContainer = admDoc.createElement('div');
+  customContainer.classList.add('portfolio-custom-sections');
+  customContainer.append(admDoc.getElementById('managedSections'));
+  admDoc.body.append(customContainer);
+
+  vm.runInContext(loadScript('portfolio-sections-admin.js'), sectionsAdminSandbox);
+  await new Promise((r) => setTimeout(r, 25));
+
+  const customCards = doc.getElementById('managedSections').querySelectorAll('.management-record');
+  assert.equal(customCards.length, 1, 'Custom Sections must contain ONLY genuine custom sections (Cerifications), never duplicate Research');
+  assert.equal(customCards[0].dataset.sectionId, 'section-cert-1');
+  assert.equal(
+    doc.getElementById('customSectionsSummary').textContent.startsWith('1 custom section'),
+    true
+  );
 });

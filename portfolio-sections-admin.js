@@ -49,9 +49,12 @@
   ]);
   function isCustomSection(section) {
     if (!section) return false;
+    if (window.PortfolioResearch && window.PortfolioResearch.isResearchSection && window.PortfolioResearch.isResearchSection(section)) {
+      return false;
+    }
     if (section.sectionKind === 'custom') return true;
     if (section.sectionKind) return false;
-    return !(window.PortfolioResearch && window.PortfolioResearch.isResearchSection(section));
+    return true;
   }
 
   function isBuiltInSectionHidden(sectionId, source = settings) {
@@ -862,6 +865,11 @@
       const normalizedTitle = title.toLocaleLowerCase();
       if (builtInSectionTitles.has(normalizedTitle)) {
         throw new Error('This title is reserved for a built-in portfolio section.');
+      }
+      const chosenType = sectionTypes.includes(String(values.get('type'))) ? String(values.get('type')) : 'Custom';
+      if (!editingSectionId && window.PortfolioResearch &&
+          window.PortfolioResearch.isResearchSection({ title, type: chosenType })) {
+        throw new Error('Research & Publications is a built-in portfolio section. Manage research papers in Research & Publications.');
       }
       const latestSections = await PortfolioStore.listSections();
       const duplicateTitle = latestSections.find((section) =>

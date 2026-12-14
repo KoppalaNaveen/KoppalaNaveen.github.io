@@ -86,31 +86,191 @@
     return `${clipped || joined.slice(0, maxChars).trim()}…`;
   }
 
-  function bindExpandableCard(card, toggleButton, detailsPanel, {
-    summaryElement = null,
-    collapsedLabel = 'View Details ↓',
-    expandedLabel = 'Show Less ↑'
-  } = {}) {
-    if (!card || !toggleButton || !detailsPanel) return;
-    let expanded = false;
-    detailsPanel.hidden = true;
-    toggleButton.type = 'button';
-    toggleButton.setAttribute('aria-expanded', 'false');
-    if (detailsPanel.id) toggleButton.setAttribute('aria-controls', detailsPanel.id);
-    toggleButton.textContent = collapsedLabel;
+  let detailsModalElements = null;
+  let detailsModalSession = 0;
+  let detailsModalBlobUrls = [];
+  let detailsModalReturnFocus = null;
+  let previousDocOverflow = '';
+  let previousBodyOverflow = '';
 
-    const setExpanded = (nextState) => {
-      expanded = Boolean(nextState);
-      detailsPanel.hidden = !expanded;
-      if (summaryElement) summaryElement.hidden = expanded;
-      toggleButton.setAttribute('aria-expanded', String(expanded));
-      toggleButton.textContent = expanded ? expandedLabel : collapsedLabel;
-      card.classList.toggle('is-expanded', expanded);
+  function clearDetailsModalBlobUrls() {
+    detailsModalBlobUrls.forEach((url) => URL.revokeObjectURL(url));
+    detailsModalBlobUrls = [];
+  }
+
+  function closeDetailsModal() {
+    if (!detailsModalElements || detailsModalElements.overlay.hidden) return;
+    detailsModalSession += 1;
+    clearDetailsModalBlobUrls();
+    detailsModalElements.overlay.hidden = true;
+    detailsModalElements.overlay.setAttribute('aria-hidden', 'true');
+    detailsModalElements.body.replaceChildren();
+    document.documentElement.style.overflow = previousDocOverflow;
+    document.body.style.overflow = previousBodyOverflow;
+    const focusTarget = detailsModalReturnFocus;
+    detailsModalReturnFocus = null;
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      focusTarget.focus();
+    }
+  }
+
+  function ensureDetailsModal() {
+    if (detailsModalElements) return detailsModalElements;
+
+    const existing = document.getElementById('portfolioDetailsModal');
+    if (existing) existing.remove();
+
+    const overlay = createElement('div', 'details-modal-overlay');
+    overlay.id = 'portfolioDetailsModal';
+    overlay.hidden = true;
+    overlay.setAttribute('aria-hidden', 'true');
+
+    const backdrop = createElement('div', 'details-modal-backdrop');
+    backdrop.setAttribute('aria-hidden', 'true');
+
+    const dialog = createElement('div', 'details-modal');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'portfolioDetailsModalTitle');
+    dialog.setAttribute('aria-describedby', 'portfolioDetailsModalBody');
+    dialog.tabIndex = -1;
+
+    const header = createElement('header', 'details-modal-header');
+    const headerMain = createElement('div', 'details-modal-header-main');
+    const eyebrow = createElement('p', 'eyebrow details-modal-eyebrow');
+    eyebrow.id = 'portfolioDetailsModalEyebrow';
+    const badges = createElement('div', 'details-modal-badges');
+    badges.id = 'portfolioDetailsModalBadges';
+    badges.hidden = true;
+    const title = createElement('h2', 'details-modal-title');
+    title.id = 'portfolioDetailsModalTitle';
+    const subtitle = createElement('p', 'details-modal-subtitle');
+    subtitle.id = 'portfolioDetailsModalSubtitle';
+    subtitle.hidden = true;
+    headerMain.append(eyebrow, badges, title, subtitle);
+
+    const closeBtn = createElement('button', 'details-modal-close', '×');
+    closeBtn.id = 'portfolioDetailsModalClose';
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close details dialog');
+    header.append(headerMain, closeBtn);
+
+    const body = createElement('div', 'details-modal-body');
+    body.id = 'portfolioDetailsModalBody';
+
+    const footer = createElement('footer', 'details-modal-footer');
+    const doneBtn = createElement('button', 'button button-secondary details-modal-done', 'Close');
+    doneBtn.id = 'portfolioDetailsModalDone';
+    doneBtn.type = 'button';
+    footer.append(doneBtn);
+
+    dialog.append(header, body, footer);
+    overlay.append(backdrop, dialog);
+    document.body.append(overlay);
+
+    closeBtn.addEventListener('click', closeDetailsModal);
+    doneBtn.addEventListener('click', closeDetailsModal);
+    backdrop.addEventListener('click', closeDetailsModal);
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) closeDetailsModal();
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (!detailsModalElements || detailsModalElements.overlay.hidden) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeDetailsModal();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusable = [
+          ...dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+        ].filter((el) => !el.hidden);
+        if (!focusable.length) {
+          event.preventDefault();
+          dialog.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    });
+
+    detailsModalElements = {
+      overlay,
+      backdrop,
+      dialog,
+      eyebrow,
+      badges,
+      title,
+      subtitle,
+      body,
+      closeBtn,
+      doneBtn
     };
+    return detailsModalElements;
+  }
 
-    toggleButton.addEventListener('click', (event) => {
+  function openDetailsModal({
+    eyebrow = '',
+    title = '',
+    subtitle = '',
+    badges = [],
+    renderBody,
+    triggerElement = null
+  }) {
+    const modal = ensureDetailsModal();
+    const wasHidden = modal.overlay.hidden;
+    detailsModalSession += 1;
+    const sessionId = detailsModalSession;
+    clearDetailsModalBlobUrls();
+
+    if (wasHidden) {
+      detailsModalReturnFocus = triggerElement || document.activeElement || null;
+      previousDocOverflow = document.documentElement.style.overflow || '';
+      previousBodyOverflow = document.body.style.overflow || '';
+      document.documentElement.style.overflow = 'hidden';
+      document.body.style.overflow = 'hidden';
+    }
+
+    modal.eyebrow.textContent = eyebrow;
+    modal.title.textContent = title;
+    modal.subtitle.textContent = subtitle || '';
+    modal.subtitle.hidden = !subtitle;
+    modal.badges.replaceChildren();
+    badges.filter(Boolean).forEach(({ label, className = 'details-modal-badge' }) => {
+      modal.badges.append(createElement('span', className, label));
+    });
+    modal.badges.hidden = !modal.badges.childElementCount;
+
+    modal.body.replaceChildren();
+    if (typeof renderBody === 'function') {
+      renderBody(modal.body, sessionId);
+    }
+
+    modal.overlay.hidden = false;
+    modal.overlay.setAttribute('aria-hidden', 'false');
+    modal.body.scrollTop = 0;
+    if (typeof modal.closeBtn.focus === 'function') {
+      modal.closeBtn.focus();
+    }
+  }
+
+  function bindModalCardTrigger(card, triggerButton, onOpen) {
+    if (!card || !triggerButton || typeof onOpen !== 'function') return;
+    triggerButton.type = 'button';
+    triggerButton.setAttribute('aria-haspopup', 'dialog');
+
+    triggerButton.addEventListener('click', (event) => {
       event.stopPropagation();
-      setExpanded(!expanded);
+      onOpen(triggerButton);
     });
 
     card.classList.add('is-expandable-card');
@@ -122,7 +282,7 @@
         const selected = String(window.getSelection() || '').trim();
         if (selected) return;
       }
-      setExpanded(!expanded);
+      onOpen(triggerButton);
     });
   }
 
@@ -532,7 +692,7 @@
       );
       sectionElement.id = `portfolio-section-${section.id}`;
       sectionElement.dataset.sectionId = section.id;
-      if (section.sectionKind !== 'custom' && isResearchSection) {
+      if (isResearchSection) {
         sectionElement.dataset.builtinSection = 'research';
       } else {
         sectionElement.dataset.dynamicCustomSection = 'true';
@@ -571,12 +731,8 @@
           const headerBand = createElement('div', 'research-card-header');
           headerBand.append(createElement('span', 'research-index', String(entryIndex + 1).padStart(2, '0')));
           card.append(headerBand);
-        }
+          card.append(createElement('h3', '', entry.title));
 
-        if (imageAssetId) await addManagedImage(card, imageAssetId, entry.title, 'dynamic-entry-image');
-        card.append(createElement('h3', '', entry.title));
-
-        if (isResearchSection) {
           const compactParts = [
             details.publicationYear || details.publicationDate || details.date,
             details.paperType
@@ -584,27 +740,182 @@
           if (compactParts.length) {
             card.append(createElement('p', 'research-compact-meta', compactParts.join(' · ')));
           }
+
+          const toggleRow = createElement('div', 'research-toggle-row');
+          const toggleButton = createElement('button', 'card-expand-toggle', 'View Details');
+          toggleRow.append(toggleButton);
+          card.append(toggleRow);
+
+          const openResearchModal = (triggerEl) => {
+            const modalBadges = [
+              details.publicationYear && { label: String(details.publicationYear), className: 'details-modal-badge' },
+              details.paperType && { label: String(details.paperType), className: 'details-modal-badge' },
+              details.researchDomain && { label: String(details.researchDomain), className: 'details-modal-badge' }
+            ].filter(Boolean);
+
+            openDetailsModal({
+              eyebrow: section.title || 'RESEARCH & PUBLICATIONS',
+              title: entry.title,
+              subtitle: details.conferenceJournal || details.publicationName || '',
+              badges: modalBadges,
+              triggerElement: triggerEl,
+              renderBody: (modalBody, sessionId) => {
+                const bodyFragment = createElement('div', 'research-modal-content');
+                const asyncMediaSlot = createElement('div', 'research-modal-media');
+                bodyFragment.append(asyncMediaSlot);
+
+                if (entry.shortDescription) {
+                  const abstractWrap = createElement('div', 'research-abstract-block');
+                  abstractWrap.append(createElement('p', 'research-abstract-label', 'Abstract'));
+                  abstractWrap.append(createElement('p', 'dynamic-entry-summary', entry.shortDescription));
+                  bodyFragment.append(abstractWrap);
+                }
+                if (entry.fullDescription) {
+                  bodyFragment.append(createElement('p', 'dynamic-entry-description', entry.fullDescription));
+                }
+
+                const metaItems = [
+                  ['Authors', details.authors],
+                  ['Publisher', details.publisher || details.issuer],
+                  ['Publication date', details.publicationDate || details.date],
+                  ['Year', details.publicationYear],
+                  ['Research domain', details.researchDomain],
+                  ['Paper type', details.paperType],
+                  ['Publication', details.publicationName],
+                  ['Conference / Journal', details.conferenceJournal],
+                  ['DOI', details.doi]
+                ];
+                const populatedMeta = metaItems.filter(([, value]) => Boolean(value));
+                Object.entries(details.customFields || {}).forEach(([label, value]) => {
+                  if (typeof value === 'string' && value.trim()) populatedMeta.push([label, value]);
+                });
+
+                if (populatedMeta.length) {
+                  const metaList = createElement('dl', 'dynamic-meta-list');
+                  populatedMeta.forEach(([label, value]) => {
+                    const row = createElement('div', 'dynamic-meta-row');
+                    row.append(createElement('dt', '', label));
+                    row.append(createElement('dd', '', value));
+                    metaList.append(row);
+                  });
+                  bodyFragment.append(metaList);
+                }
+
+                if (Array.isArray(entry.tags) && entry.tags.length) {
+                  const tags = createElement('div', 'project-tags');
+                  entry.tags.filter((tag) => typeof tag === 'string' && tag.trim()).forEach((tag) => {
+                    tags.append(createElement('span', '', tag));
+                  });
+                  if (tags.childElementCount) bodyFragment.append(tags);
+                }
+
+                const links = createElement('div', 'dynamic-entry-links');
+                const linkedUrls = new Set();
+                const addPaperLink = (label, url) => {
+                  const link = safeLink(label, url);
+                  if (!link || linkedUrls.has(link.href)) return;
+                  linkedUrls.add(link.href);
+                  links.append(link);
+                };
+                const doiUrl = details.doiUrl || (details.doi
+                  ? (/^https?:\/\//i.test(details.doi) ? details.doi : `https://doi.org/${encodeURI(details.doi)}`)
+                  : '');
+                const firstOtherLink = Array.isArray(entry.externalLinks)
+                  ? entry.externalLinks.find((item) => item && window.PortfolioResearch.safeWebUrl(item.url))
+                  : null;
+                const primaryPaperUrl = details.publisherUrl || doiUrl ||
+                  details.googleScholarPaperUrl || details.scopusDocumentUrl ||
+                  details.researchGateUrl || (firstOtherLink && firstOtherLink.url);
+                if (primaryPaperUrl) addPaperLink('View publication', primaryPaperUrl);
+                [
+                  ['Google Scholar paper', details.googleScholarPaperUrl],
+                  ['Scopus document', details.scopusDocumentUrl],
+                  ['ORCID author profile', details.orcidProfileUrl],
+                  ['DOI', doiUrl],
+                  ['Publisher publication', details.publisherUrl],
+                  ['ResearchGate paper', details.researchGateUrl]
+                ].forEach(([label, url]) => {
+                  if (url) addPaperLink(label, url);
+                });
+                if (details.credentialUrl) addPaperLink('View credential', details.credentialUrl);
+                if (details.articleUrl) addPaperLink('Read article', details.articleUrl);
+                (Array.isArray(entry.externalLinks) ? entry.externalLinks : []).forEach((item) => {
+                  if (!item || typeof item.label !== 'string' || typeof item.url !== 'string') return;
+                  addPaperLink(item.label, item.url);
+                });
+
+                bodyFragment.append(links);
+                modalBody.append(bodyFragment);
+
+                if (window.PortfolioStore) {
+                  (async () => {
+                    if (imageAssetId) {
+                      try {
+                        const imgAsset = await window.PortfolioStore.getAsset(imageAssetId);
+                        const imgUrl = window.PortfolioStore.resolveAssetUrl(imgAsset);
+                        if (sessionId === detailsModalSession && imgAsset && imgUrl && imgAsset.type !== 'application/pdf') {
+                          const img = createElement('img', 'dynamic-entry-image');
+                          img.alt = entry.title || '';
+                          img.src = imgUrl;
+                          if (imgUrl.startsWith('blob:')) detailsModalBlobUrls.push(imgUrl);
+                          asyncMediaSlot.append(img);
+                        }
+                      } catch {
+                        // Ignore optional image error inside modal
+                      }
+                    }
+                    if (entry.pdfAssetId) {
+                      try {
+                        const pdfAsset = await window.PortfolioStore.getAsset(entry.pdfAssetId);
+                        const pdfUrl = window.PortfolioStore.resolveAssetUrl(pdfAsset);
+                        if (sessionId === detailsModalSession && pdfAsset && pdfUrl && pdfAsset.type === 'application/pdf') {
+                          const link = createElement('a', 'button button-secondary', 'Download paper PDF');
+                          link.href = pdfUrl;
+                          link.target = '_blank';
+                          link.rel = 'noopener noreferrer';
+                          if (pdfUrl.startsWith('blob:')) detailsModalBlobUrls.push(pdfUrl);
+                          links.append(link);
+                        }
+                      } catch {
+                        // Ignore optional PDF error
+                      }
+                    }
+                    if (Array.isArray(entry.supplementaryAssetIds)) {
+                      for (const suppId of entry.supplementaryAssetIds) {
+                        try {
+                          const suppAsset = await window.PortfolioStore.getAsset(suppId);
+                          const suppUrl = window.PortfolioStore.resolveAssetUrl(suppAsset);
+                          if (sessionId !== detailsModalSession || !suppAsset || !suppUrl || suppAsset.type !== 'application/pdf') continue;
+                          const link = createElement('a', 'button button-secondary', `Supplementary: ${suppAsset.name || 'PDF file'}`);
+                          link.href = suppUrl;
+                          link.download = suppAsset.name || 'supplementary.pdf';
+                          link.rel = 'noopener noreferrer';
+                          if (suppUrl.startsWith('blob:')) detailsModalBlobUrls.push(suppUrl);
+                          links.append(link);
+                        } catch {
+                          // Ignore optional supplementary PDF error
+                        }
+                      }
+                    }
+                  })();
+                }
+              }
+            });
+          };
+
+          bindModalCardTrigger(card, toggleButton, openResearchModal);
+          grid.append(card);
+          continue;
         }
 
-        const detailContainer = isResearchSection
-          ? createElement('div', 'research-details-panel')
-          : card;
-        if (isResearchSection) {
-          detailContainer.id = `research-details-${String(entry.id || entryIndex).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-        }
+        if (imageAssetId) await addManagedImage(card, imageAssetId, entry.title, 'dynamic-entry-image');
+        card.append(createElement('h3', '', entry.title));
 
         if (entry.shortDescription) {
-          if (isResearchSection) {
-            const abstractWrap = createElement('div', 'research-abstract-block');
-            abstractWrap.append(createElement('p', 'research-abstract-label', 'Abstract'));
-            abstractWrap.append(createElement('p', 'dynamic-entry-summary', entry.shortDescription));
-            detailContainer.append(abstractWrap);
-          } else {
-            card.append(createElement('p', 'dynamic-entry-summary', entry.shortDescription));
-          }
+          card.append(createElement('p', 'dynamic-entry-summary', entry.shortDescription));
         }
         if (entry.fullDescription) {
-          detailContainer.append(createElement('p', 'dynamic-entry-description', entry.fullDescription));
+          card.append(createElement('p', 'dynamic-entry-description', entry.fullDescription));
         }
 
         const metaItems = [
@@ -612,15 +923,6 @@
           ['Publisher', details.publisher || details.issuer],
           ['Date', details.publicationDate || details.date]
         ];
-        if (isResearchSection) {
-          metaItems.push(
-            ['Publication', details.publicationName],
-            ['Conference / Journal', details.conferenceJournal],
-            ['Year', details.publicationYear],
-            ['Research domain', details.researchDomain],
-            ['Paper type', details.paperType]
-          );
-        }
         const populatedMeta = metaItems.filter(([, value]) => Boolean(value));
         Object.entries(details.customFields || {}).forEach(([label, value]) => {
           if (typeof value === 'string' && value.trim()) populatedMeta.push([label, value]);
@@ -634,7 +936,7 @@
             row.append(createElement('dd', '', value));
             metaList.append(row);
           });
-          detailContainer.append(metaList);
+          card.append(metaList);
         }
 
         const links = createElement('div', 'dynamic-entry-links');
@@ -645,28 +947,6 @@
           linkedUrls.add(link.href);
           links.append(link);
         };
-        if (isResearchSection) {
-          const doiUrl = details.doiUrl || (details.doi
-            ? (/^https?:\/\//i.test(details.doi) ? details.doi : `https://doi.org/${encodeURI(details.doi)}`)
-            : '');
-          const firstOtherLink = Array.isArray(entry.externalLinks)
-            ? entry.externalLinks.find((item) => item && window.PortfolioResearch.safeWebUrl(item.url))
-            : null;
-          const primaryPaperUrl = details.publisherUrl || doiUrl ||
-            details.googleScholarPaperUrl || details.scopusDocumentUrl ||
-            details.researchGateUrl || firstOtherLink && firstOtherLink.url;
-          if (primaryPaperUrl) addPaperLink('View publication', primaryPaperUrl);
-          [
-            ['Google Scholar paper', details.googleScholarPaperUrl],
-            ['Scopus document', details.scopusDocumentUrl],
-            ['ORCID author profile', details.orcidProfileUrl],
-            ['DOI', doiUrl],
-            ['Publisher publication', details.publisherUrl],
-            ['ResearchGate paper', details.researchGateUrl]
-          ].forEach(([label, url]) => {
-            if (url) addPaperLink(label, url);
-          });
-        }
         if (details.doi) {
           const doiUrl = /^https?:\/\//i.test(details.doi)
             ? details.doi
@@ -688,7 +968,7 @@
             const asset = await window.PortfolioStore.getAsset(entry.pdfAssetId);
             const pdfUrl = window.PortfolioStore.resolveAssetUrl(asset);
             if (asset && pdfUrl && asset.type === 'application/pdf') {
-              const link = createElement('a', 'button button-secondary', isResearchSection ? 'Download paper PDF' : 'View PDF');
+              const link = createElement('a', 'button button-secondary', 'View PDF');
               link.href = pdfUrl;
               link.target = '_blank';
               link.rel = 'noopener noreferrer';
@@ -699,42 +979,14 @@
             console.error('A dynamic section PDF could not be loaded.', error);
           }
         }
-        if (isResearchSection && Array.isArray(entry.supplementaryAssetIds)) {
-          for (const assetId of entry.supplementaryAssetIds) {
-            try {
-              const asset = await window.PortfolioStore.getAsset(assetId);
-              const suppUrl = window.PortfolioStore.resolveAssetUrl(asset);
-              if (!asset || !suppUrl || asset.type !== 'application/pdf') continue;
-              const link = createElement('a', 'button button-secondary', `Supplementary: ${asset.name || 'PDF file'}`);
-              link.href = suppUrl;
-              link.download = asset.name || 'supplementary.pdf';
-              link.rel = 'noopener noreferrer';
-              if (suppUrl.startsWith('blob:')) dynamicAssetUrls.push(link.href);
-              links.append(link);
-            } catch (error) {
-              console.error('A research supplementary PDF could not be loaded.', error);
-            }
-          }
-        }
         if (Array.isArray(entry.tags) && entry.tags.length) {
           const tags = createElement('div', 'project-tags');
           entry.tags.filter((tag) => typeof tag === 'string' && tag.trim()).forEach((tag) => {
             tags.append(createElement('span', '', tag));
           });
-          if (tags.childElementCount) detailContainer.append(tags);
+          if (tags.childElementCount) card.append(tags);
         }
-        if (links.childElementCount) detailContainer.append(links);
-
-        if (isResearchSection && detailContainer.childElementCount) {
-          const toggleRow = createElement('div', 'research-toggle-row');
-          const toggleButton = createElement('button', 'card-expand-toggle', 'View Details ↓');
-          toggleRow.append(toggleButton);
-          card.append(detailContainer, toggleRow);
-          bindExpandableCard(card, toggleButton, detailContainer, {
-            collapsedLabel: 'View Details ↓',
-            expandedLabel: 'Show Less ↑'
-          });
-        }
+        if (links.childElementCount) card.append(links);
         grid.append(card);
       }
       if (publicEntries.length) container.append(grid);
@@ -2094,23 +2346,33 @@
       if (record.description) {
         if (kind === 'experience') {
           const summaryText = extractExperienceSummary(record.description);
-          const summaryEl = summaryText ? createElement('p', 'experience-summary', summaryText) : null;
-          const descriptionBlock = createElement('div', 'experience-description');
-          descriptionBlock.id = `experience-details-${String(record.id || index).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-          renderSafeMarkdown(descriptionBlock, record.description);
-          if (descriptionBlock.childNodes.length) {
-            if (summaryEl) item.append(summaryEl);
-            item.append(descriptionBlock);
-            const toggleRow = createElement('div', 'experience-toggle-row');
-            const toggleButton = createElement('button', 'card-expand-toggle', 'View Details ↓');
-            toggleRow.append(toggleButton);
-            item.append(toggleRow);
-            bindExpandableCard(item, toggleButton, descriptionBlock, {
-              summaryElement: summaryEl,
-              collapsedLabel: 'View Details ↓',
-              expandedLabel: 'Show Less ↑'
-            });
+          if (summaryText) {
+            item.append(createElement('p', 'experience-summary', summaryText));
           }
+          const toggleRow = createElement('div', 'experience-toggle-row');
+          const toggleButton = createElement('button', 'card-expand-toggle', 'View Details');
+          toggleRow.append(toggleButton);
+          item.append(toggleRow);
+
+          bindModalCardTrigger(item, toggleButton, (triggerEl) => {
+            const modalBadges = [
+              dateLabel && { label: dateLabel, className: 'details-modal-badge' },
+              isCurrent && { label: 'CURRENT', className: 'details-modal-badge is-current' }
+            ].filter(Boolean);
+
+            openDetailsModal({
+              eyebrow: 'EXPERIENCE',
+              title: title.trim(),
+              subtitle: organization || '',
+              badges: modalBadges,
+              triggerElement: triggerEl,
+              renderBody: (modalBody) => {
+                const descriptionBlock = createElement('div', 'experience-description');
+                renderSafeMarkdown(descriptionBlock, record.description);
+                modalBody.append(descriptionBlock);
+              }
+            });
+          });
         } else {
           item.append(createElement('small', '', record.description));
         }
@@ -2575,6 +2837,7 @@
   if (contactProfilePhoto) contactProfilePhoto.addEventListener('error', handleContactPhotoError);
 
   window.addEventListener('pagehide', () => {
+    closeDetailsModal();
     if (profileImageUrl) URL.revokeObjectURL(profileImageUrl);
     if (contactImageUrl) URL.revokeObjectURL(contactImageUrl);
     if (publicResumeUrl) URL.revokeObjectURL(publicResumeUrl);
