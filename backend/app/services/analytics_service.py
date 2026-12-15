@@ -8,7 +8,10 @@ import time
 from typing import Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.models.analytics import (
@@ -29,6 +32,7 @@ from app.schemas.analytics import (
 )
 
 PAGE_VIEW_DEDUPE_SECONDS = 10
+MAX_TRACK_TX_RETRIES = 3
 PUBLIC_SUMMARY_CACHE_TTL_SECONDS = 15.0
 _summary_cache_lock = threading.Lock()
 _summary_cache: dict[str, tuple[int, float]] = {}
@@ -118,18 +122,29 @@ def format_target_label(target_key: str) -> str:
     return target_key
 
 
-def _get_or_create_daily_stat(db: Session, metric_date: str, now: datetime) -> AnalyticsDailyStat:
-    stat = db.get(AnalyticsDailyStat, metric_date)
-    if stat is None:
-        stat = AnalyticsDailyStat(
+def _dialect_insert(db: Session, model):
+    bind = db.get_bind()
+    dialect_name = bind.dialect.name if bind is not None else ""
+    if dialect_name == "postgresql":
+        return pg_insert(model)
+    if dialect_name == "sqlite":
+        return sqlite_insert(model)
+    raise RuntimeError(f"Unsupported database dialect for analytics upsert: {dialect_name or 'unknown'}")
+
+
+def _ensure_daily_stat_row(db: Session, metric_date: str, now: datetime) -> None:
+    stmt = (
+        _dialect_insert(db, AnalyticsDailyStat)
+        .values(
             metric_date=metric_date,
             page_views=0,
             unique_visitors=0,
             returning_visitors=0,
             updated_at=now,
         )
-        db.add(stat)
-    return stat
+        .on_conflict_do_nothing(index_elements=["metric_date"])
+    )
+    db.execute(stmt)
 
 
 def _increment_section_stat(
@@ -140,19 +155,186 @@ def _increment_section_stat(
     event_type: str,
     now: datetime,
 ) -> None:
-    stat = db.get(AnalyticsSectionStat, (metric_date, target_key))
-    if stat is None:
-        stat = AnalyticsSectionStat(
+    stmt = (
+        _dialect_insert(db, AnalyticsSectionStat)
+        .values(
             metric_date=metric_date,
             target_key=target_key,
             event_type=event_type,
             view_count=1,
             updated_at=now,
         )
-        db.add(stat)
+        .on_conflict_do_update(
+            index_elements=["metric_date", "target_key"],
+            set_={
+                "view_count": AnalyticsSectionStat.view_count + 1,
+                "updated_at": now,
+            },
+        )
+    )
+    db.execute(stmt)
+
+
+def _track_visit_once(
+    db: Session,
+    *,
+    visitor_id: str,
+    payload: AnalyticsTrackRequest,
+    now: datetime,
+) -> AnalyticsTrackResponse:
+    metric_date = now.strftime("%Y-%m-%d")
+    bind = db.get_bind()
+    is_postgres = bind is not None and bind.dialect.name == "postgresql"
+
+    # 1. Atomically create visitor row if absent (ON CONFLICT DO NOTHING avoids concurrent insert failures).
+    visitor_insert = (
+        _dialect_insert(db, AnalyticsVisitor)
+        .values(
+            visitor_id=visitor_id,
+            first_seen_at=now,
+            last_seen_at=now,
+            last_visit_date=metric_date,
+            visit_count=0,
+        )
+        .on_conflict_do_nothing(index_elements=["visitor_id"])
+        .returning(AnalyticsVisitor.visitor_id)
+    )
+    inserted_visitor_id = db.execute(visitor_insert).scalar_one_or_none()
+    is_new_visitor = inserted_visitor_id is not None
+
+    if is_new_visitor:
+        first_seen_at = now
     else:
-        stat.view_count += 1
-        stat.updated_at = now
+        first_seen_at = db.execute(
+            select(AnalyticsVisitor.first_seen_at).where(AnalyticsVisitor.visitor_id == visitor_id)
+        ).scalar_one_or_none()
+        if first_seen_at is None:
+            raise IntegrityError("AnalyticsVisitor row missing after upsert", {}, Exception("visitor_missing"))
+
+    first_seen_date = _as_utc(first_seen_at).strftime("%Y-%m-%d")
+    is_returning = (not is_new_visitor) and (first_seen_date < metric_date)
+
+    # 2. Ensure daily aggregate and per-day attendance rows exist in deterministic table order.
+    _ensure_daily_stat_row(db, metric_date, now)
+
+    daily_visitor_insert = (
+        _dialect_insert(db, AnalyticsDailyVisitor)
+        .values(
+            metric_date=metric_date,
+            visitor_id=visitor_id,
+            is_returning=is_returning,
+            view_count=0,
+            first_viewed_at=now,
+            last_viewed_at=now,
+            last_visit_token=None,
+        )
+        .on_conflict_do_nothing(index_elements=["metric_date", "visitor_id"])
+        .returning(AnalyticsDailyVisitor.visitor_id)
+    )
+    created_daily_visitor = db.execute(daily_visitor_insert).scalar_one_or_none() is not None
+
+    if payload.event_type == "section_view":
+        target_key = f"section:{payload.section}"
+        db.execute(
+            update(AnalyticsVisitor)
+            .where(AnalyticsVisitor.visitor_id == visitor_id)
+            .values(last_seen_at=now, last_visit_date=metric_date)
+        )
+        if created_daily_visitor:
+            db.execute(
+                update(AnalyticsDailyStat)
+                .where(AnalyticsDailyStat.metric_date == metric_date)
+                .values(
+                    unique_visitors=AnalyticsDailyStat.unique_visitors + 1,
+                    returning_visitors=AnalyticsDailyStat.returning_visitors + (1 if is_returning else 0),
+                    updated_at=now,
+                )
+            )
+
+        _increment_section_stat(
+            db,
+            metric_date=metric_date,
+            target_key=target_key,
+            event_type="section_view",
+            now=now,
+        )
+        db.commit()
+        db.expire_all()
+        if is_new_visitor:
+            invalidate_public_analytics_cache()
+        return AnalyticsTrackResponse(recorded=True, visitor_id=visitor_id)
+
+    # 3. Page view deduplication (FOR UPDATE serializes simultaneous page_view retries in PostgreSQL).
+    daily_select = select(
+        AnalyticsDailyVisitor.view_count,
+        AnalyticsDailyVisitor.last_viewed_at,
+        AnalyticsDailyVisitor.last_visit_token,
+        AnalyticsDailyVisitor.is_returning,
+    ).where(
+        AnalyticsDailyVisitor.metric_date == metric_date,
+        AnalyticsDailyVisitor.visitor_id == visitor_id,
+    )
+    if is_postgres:
+        daily_select = daily_select.with_for_update()
+
+    dv_row = db.execute(daily_select).one()
+    elapsed = (now - _as_utc(dv_row.last_viewed_at)).total_seconds()
+    is_dup_token = bool(payload.visit_id and dv_row.last_visit_token == payload.visit_id)
+    is_dup_window = bool(dv_row.view_count > 0 and 0 <= elapsed < PAGE_VIEW_DEDUPE_SECONDS)
+    if is_dup_token or is_dup_window:
+        db.rollback()
+        return AnalyticsTrackResponse(recorded=False, visitor_id=visitor_id, reason="duplicate")
+
+    dv_update_values: dict[str, object] = {
+        "view_count": AnalyticsDailyVisitor.view_count + 1,
+        "last_viewed_at": now,
+    }
+    if payload.visit_id:
+        dv_update_values["last_visit_token"] = payload.visit_id
+    if dv_row.view_count == 0 and is_returning and not dv_row.is_returning:
+        dv_update_values["is_returning"] = True
+
+    db.execute(
+        update(AnalyticsDailyVisitor)
+        .where(
+            AnalyticsDailyVisitor.metric_date == metric_date,
+            AnalyticsDailyVisitor.visitor_id == visitor_id,
+        )
+        .values(**dv_update_values)
+    )
+    db.execute(
+        update(AnalyticsVisitor)
+        .where(AnalyticsVisitor.visitor_id == visitor_id)
+        .values(
+            visit_count=AnalyticsVisitor.visit_count + 1,
+            last_seen_at=now,
+            last_visit_date=metric_date,
+        )
+    )
+    db.execute(
+        update(AnalyticsDailyStat)
+        .where(AnalyticsDailyStat.metric_date == metric_date)
+        .values(
+            page_views=AnalyticsDailyStat.page_views + 1,
+            unique_visitors=AnalyticsDailyStat.unique_visitors + (1 if created_daily_visitor else 0),
+            returning_visitors=AnalyticsDailyStat.returning_visitors + (1 if (created_daily_visitor and is_returning) else 0),
+            updated_at=now,
+        )
+    )
+
+    normalized_path = "/" if payload.path in ("", "/index.html") else payload.path
+    _increment_section_stat(
+        db,
+        metric_date=metric_date,
+        target_key=normalized_path,
+        event_type="page_view",
+        now=now,
+    )
+    db.commit()
+    db.expire_all()
+    if is_new_visitor:
+        invalidate_public_analytics_cache()
+    return AnalyticsTrackResponse(recorded=True, visitor_id=visitor_id)
 
 
 def track_visit(
@@ -171,106 +353,22 @@ def track_visit(
         return AnalyticsTrackResponse(recorded=False, visitor_id=visitor_id, reason="filtered_agent")
 
     now = _as_utc(now_override) if now_override else utcnow()
-    metric_date = now.strftime("%Y-%m-%d")
 
-    visitor = db.get(AnalyticsVisitor, visitor_id)
-    is_new_visitor = visitor is None
-    if visitor is None:
-        visitor = AnalyticsVisitor(
-            visitor_id=visitor_id,
-            first_seen_at=now,
-            last_seen_at=now,
-            last_visit_date=metric_date,
-            visit_count=0,
-        )
-        db.add(visitor)
-        db.flush()
-
-    first_seen_date = _as_utc(visitor.first_seen_at).strftime("%Y-%m-%d")
-    is_returning = (not is_new_visitor) and (first_seen_date < metric_date)
-
-    daily_visitor = db.get(AnalyticsDailyVisitor, (metric_date, visitor_id))
-    daily_stat = _get_or_create_daily_stat(db, metric_date, now)
-
-    if payload.event_type == "section_view":
-        target_key = f"section:{payload.section}"
-        if daily_visitor is None:
-            daily_visitor = AnalyticsDailyVisitor(
-                metric_date=metric_date,
+    for attempt in range(MAX_TRACK_TX_RETRIES):
+        try:
+            return _track_visit_once(
+                db,
                 visitor_id=visitor_id,
-                is_returning=is_returning,
-                view_count=0,
-                first_viewed_at=now,
-                last_viewed_at=now,
-                last_visit_token=None,
+                payload=payload,
+                now=now,
             )
-            db.add(daily_visitor)
-            daily_stat.unique_visitors += 1
-            if is_returning:
-                daily_stat.returning_visitors += 1
-            daily_stat.updated_at = now
+        except (IntegrityError, OperationalError):
+            db.rollback()
+            if attempt == MAX_TRACK_TX_RETRIES - 1:
+                raise
+            time.sleep(0.015 * (attempt + 1))
 
-        visitor.last_seen_at = now
-        visitor.last_visit_date = metric_date
-        _increment_section_stat(
-            db,
-            metric_date=metric_date,
-            target_key=target_key,
-            event_type="section_view",
-            now=now,
-        )
-        db.commit()
-        if is_new_visitor:
-            invalidate_public_analytics_cache()
-        return AnalyticsTrackResponse(recorded=True, visitor_id=visitor_id)
-
-    # Page view handling with duplicate / rapid-repeat guard
-    if daily_visitor is not None:
-        if payload.visit_id and daily_visitor.last_visit_token == payload.visit_id:
-            return AnalyticsTrackResponse(recorded=False, visitor_id=visitor_id, reason="duplicate")
-        elapsed = (now - _as_utc(daily_visitor.last_viewed_at)).total_seconds()
-        if daily_visitor.view_count > 0 and 0 <= elapsed < PAGE_VIEW_DEDUPE_SECONDS:
-            return AnalyticsTrackResponse(recorded=False, visitor_id=visitor_id, reason="duplicate")
-
-        if daily_visitor.view_count == 0 and is_returning and not daily_visitor.is_returning:
-            daily_visitor.is_returning = True
-        daily_visitor.view_count += 1
-        daily_visitor.last_viewed_at = now
-        if payload.visit_id:
-            daily_visitor.last_visit_token = payload.visit_id
-    else:
-        daily_visitor = AnalyticsDailyVisitor(
-            metric_date=metric_date,
-            visitor_id=visitor_id,
-            is_returning=is_returning,
-            view_count=1,
-            first_viewed_at=now,
-            last_viewed_at=now,
-            last_visit_token=payload.visit_id,
-        )
-        db.add(daily_visitor)
-        daily_stat.unique_visitors += 1
-        if is_returning:
-            daily_stat.returning_visitors += 1
-
-    visitor.visit_count += 1
-    visitor.last_seen_at = now
-    visitor.last_visit_date = metric_date
-    daily_stat.page_views += 1
-    daily_stat.updated_at = now
-
-    normalized_path = "/" if payload.path in ("", "/index.html") else payload.path
-    _increment_section_stat(
-        db,
-        metric_date=metric_date,
-        target_key=normalized_path,
-        event_type="page_view",
-        now=now,
-    )
-    db.commit()
-    if is_new_visitor:
-        invalidate_public_analytics_cache()
-    return AnalyticsTrackResponse(recorded=True, visitor_id=visitor_id)
+    raise RuntimeError("Unreachable analytics retry termination")
 
 
 def get_public_visitor_summary(db: Session) -> AnalyticsPublicSummaryResponse:
