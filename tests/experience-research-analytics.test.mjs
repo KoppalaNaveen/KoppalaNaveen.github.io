@@ -571,14 +571,18 @@ test('Public analytics excludes /admin.html, respects opt-out/DNT, and isolates 
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(adminTrackCalls.length, 0, 'Admin path must never send public analytics tracking');
 
-  // 2. Opt-out & tracking error isolation on public site
+  // 2. Opt-out & tracking error isolation + clean footer fallback on public site
   const pubDom = createPublicDom('https://koppalanaveen.github.io/');
+  const footerCountEl = pubDom.doc.getElementById('footerVisitorCountText');
+  footerCountEl.textContent = 'Visitors —';
   pubDom.win.PortfolioConfig = { isCentralizedEnabled: () => false, getApiBaseUrl: () => 'http://127.0.0.1:8000' };
   pubDom.win.PortfolioDefaultSettings = { experience: [{ id: 'e', role: 'Intern', description: 'Work', published: true }], education: [], services: [], skills: [] };
   pubDom.win.PortfolioSeedProjects = [];
-  let attemptedNetwork = 0;
-  pubDom.win.fetch = async () => {
-    attemptedNetwork += 1;
+  let attemptedTrack = 0;
+  let attemptedSummary = 0;
+  pubDom.win.fetch = async (url) => {
+    if (String(url).includes('/api/analytics/public-summary')) attemptedSummary += 1;
+    else attemptedTrack += 1;
     throw new Error('Network error');
   };
   const pubSandbox = vm.createContext({
@@ -602,18 +606,156 @@ test('Public analytics excludes /admin.html, respects opt-out/DNT, and isolates 
     CustomEvent: class { constructor(t, i = {}) { this.type = t; this.detail = i.detail; } }
   });
   vm.runInContext(loadScript('portfolio-public.js'), pubSandbox);
-  await new Promise((r) => setTimeout(r, 30));
+  await new Promise((r) => setTimeout(r, 50));
 
-  // Public content rendered normally even when tracking failed
-  assert.equal(attemptedNetwork, 1);
+  // Public content and fallback visitor label rendered cleanly even when analytics failed
+  assert.equal(attemptedTrack, 1);
+  assert.ok(attemptedSummary >= 1);
+  assert.equal(footerCountEl.textContent, 'Visitors —');
   assert.equal(pubDom.doc.getElementById('experienceTimeline').querySelectorAll('.experience-item').length, 1);
 
-  // Clicking opt-out stores opt-out flag and clears visitor cookie
-  const optOutBtn = pubDom.doc.getElementById('footerPrivacyNotice').querySelector('.footer-privacy-toggle');
-  assert.ok(optOutBtn);
-  optOutBtn.click();
-  assert.equal(pubDom.storageMap.get('kn_portfolio_analytics_optout'), '1');
-  assert.equal(pubDom.doc.cookie, '');
+  // Privacy notice banner & Opt out button are completely removed from the public footer DOM/HTML/CSS
+  assert.equal(pubDom.doc.getElementById('footer').querySelectorAll('#footerPrivacyNotice').length, 0);
+  assert.equal(pubDom.doc.getElementById('footer').querySelectorAll('.footer-privacy-toggle').length, 0);
+  const indexHtml = loadScript('index.html');
+  assert.doesNotMatch(indexHtml, /Privacy-first analytics:|Opt out/i);
+  assert.match(indexHtml, /id="footerVisitorCounter"/);
+  const redesignCss = loadScript('public-redesign.css');
+  assert.doesNotMatch(redesignCss, /\.footer-privacy-note|\.footer-privacy-toggle/);
+
+  // Existing localStorage / DNT opt-out preference still prevents tracking without footer UI
+  const optedOutDom = createPublicDom('https://koppalanaveen.github.io/');
+  optedOutDom.storageMap.set('kn_portfolio_analytics_optout', '1');
+  let optedOutTrackCalls = 0;
+  let optedOutSummaryCalls = 0;
+  optedOutDom.win.PortfolioConfig = { isCentralizedEnabled: () => false, getApiBaseUrl: () => 'http://127.0.0.1:8000' };
+  optedOutDom.win.PortfolioDefaultSettings = { experience: [], education: [], services: [], skills: [] };
+  optedOutDom.win.PortfolioSeedProjects = [];
+  optedOutDom.win.fetch = async (url) => {
+    if (String(url).includes('/api/analytics/track')) optedOutTrackCalls += 1;
+    if (String(url).includes('/api/analytics/public-summary')) optedOutSummaryCalls += 1;
+    return { ok: true, status: 200, json: async () => ({ unique_visitors: 1245 }) };
+  };
+  vm.runInContext(loadScript('portfolio-public.js'), vm.createContext({
+    window: optedOutDom.win,
+    document: optedOutDom.doc,
+    navigator: optedOutDom.win.navigator,
+    PortfolioDefaultSettings: optedOutDom.win.PortfolioDefaultSettings,
+    PortfolioSeedProjects: [],
+    PortfolioConfig: optedOutDom.win.PortfolioConfig,
+    fetch: optedOutDom.win.fetch,
+    Headers: globalThis.Headers,
+    URL,
+    Blob,
+    console,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    IntersectionObserver: undefined,
+    BroadcastChannel: undefined,
+    Event: class { constructor(t) { this.type = t; } },
+    CustomEvent: class { constructor(t, i = {}) { this.type = t; this.detail = i.detail; } }
+  }));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(optedOutTrackCalls, 0, 'Opted-out preference must still block analytics tracking');
+  assert.ok(optedOutSummaryCalls >= 1);
+  assert.equal(optedOutDom.doc.getElementById('footerVisitorCountText').textContent, '1,245 Visitors');
+});
+
+test('Footer live visitor counter formats counts, refreshes after tracking, pauses when hidden, and avoids duplicate views', async () => {
+  const { win, doc } = createPublicDom('https://koppalanaveen.github.io/');
+  const countEl = doc.getElementById('footerVisitorCountText');
+  countEl.textContent = 'Visitors —';
+  doc.hidden = false;
+  doc.visibilityState = 'visible';
+
+  win.PortfolioConfig = { isCentralizedEnabled: () => false, getApiBaseUrl: () => 'http://127.0.0.1:8000' };
+  win.PortfolioDefaultSettings = { experience: [], education: [], services: [], skills: [] };
+  win.PortfolioSeedProjects = [];
+
+  let backendUniqueVisitors = 1245;
+  let trackCount = 0;
+  let summaryCount = 0;
+  const scheduledIntervals = [];
+  const clearedTimers = [];
+
+  win.setTimeout = (fn, ms, ...args) => {
+    if (ms === 45000) {
+      const id = 9000 + scheduledIntervals.length + 1;
+      scheduledIntervals.push({ id, fn, ms });
+      return id;
+    }
+    return globalThis.setTimeout(fn, ms, ...args);
+  };
+  win.clearTimeout = (id) => {
+    if (id > 9000) clearedTimers.push(id);
+    else globalThis.clearTimeout(id);
+  };
+
+  win.fetch = async (url) => {
+    if (String(url).includes('/api/analytics/track')) {
+      trackCount += 1;
+      backendUniqueVisitors += 1;
+      return { ok: true, status: 200, json: async () => ({ recorded: true, visitor_id: 'vid_live_counter_12345' }) };
+    }
+    if (String(url).includes('/api/analytics/public-summary')) {
+      summaryCount += 1;
+      return { ok: true, status: 200, json: async () => ({ unique_visitors: backendUniqueVisitors }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  vm.runInContext(loadScript('portfolio-public.js'), vm.createContext({
+    window: win,
+    document: doc,
+    navigator: win.navigator,
+    PortfolioDefaultSettings: win.PortfolioDefaultSettings,
+    PortfolioSeedProjects: [],
+    PortfolioConfig: win.PortfolioConfig,
+    fetch: win.fetch,
+    Headers: globalThis.Headers,
+    URL,
+    Blob,
+    console,
+    setTimeout: win.setTimeout,
+    clearTimeout: win.clearTimeout,
+    queueMicrotask,
+    IntersectionObserver: undefined,
+    BroadcastChannel: undefined,
+    Event: class { constructor(t) { this.type = t; } },
+    CustomEvent: class { constructor(t, i = {}) { this.type = t; this.detail = i.detail; } }
+  }));
+  await new Promise((r) => setTimeout(r, 60));
+
+  // Initial track recorded + summary refreshed cleanly without duplicating page_view
+  assert.equal(trackCount, 1);
+  assert.ok(summaryCount >= 2);
+  assert.equal(countEl.textContent, '1,246 Visitors');
+  assert.ok(scheduledIntervals.length >= 1);
+
+  // Periodic tick refreshes count without issuing any new tracking event
+  backendUniqueVisitors = 1250;
+  const activeTimer = scheduledIntervals[scheduledIntervals.length - 1];
+  await activeTimer.fn();
+  assert.equal(countEl.textContent, '1,250 Visitors');
+  assert.equal(trackCount, 1, 'Refreshing visitor counter must not create page_view tracking');
+
+  // Hiding tab pauses periodic refresh cleanly
+  const countBeforeHide = scheduledIntervals.length;
+  doc.hidden = true;
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent({ type: 'visibilitychange' });
+  assert.ok(clearedTimers.length >= 1, 'Timer must pause when tab becomes hidden');
+  assert.equal(scheduledIntervals.length, countBeforeHide);
+
+  // Returning to visible tab resumes periodic refresh without duplicating track calls
+  backendUniqueVisitors = 1251;
+  doc.hidden = false;
+  doc.visibilityState = 'visible';
+  doc.dispatchEvent({ type: 'visibilitychange' });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(scheduledIntervals.length > countBeforeHide, 'Polling resumes when returning to visible tab');
+  assert.equal(trackCount, 1);
 });
 
 test('Admin Analytics panel loads aggregated metrics, supports date filters, and shows clean empty state', async () => {

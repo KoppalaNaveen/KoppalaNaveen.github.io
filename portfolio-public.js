@@ -2982,6 +2982,7 @@
 
   window.addEventListener('pagehide', () => {
     closeDetailsModal();
+    stopVisitorCounterPolling();
     if (profileImageUrl) URL.revokeObjectURL(profileImageUrl);
     if (contactImageUrl) URL.revokeObjectURL(contactImageUrl);
     if (publicResumeUrl) URL.revokeObjectURL(publicResumeUrl);
@@ -2992,6 +2993,10 @@
   const VISITOR_COOKIE_NAME = 'kn_portfolio_vid';
   const ANALYTICS_OPTOUT_KEY = 'kn_portfolio_analytics_optout';
   const ANALYTICS_SESSION_KEY = 'kn_portfolio_visit_id';
+  const VISITOR_COUNT_REFRESH_MS = 45000;
+  let visitorCountInFlight = null;
+  let visitorCountIntervalId = null;
+  let visitorCountLastFetchedAt = 0;
 
   function isAnalyticsOptedOut() {
     const nav = typeof navigator !== 'undefined' ? navigator : (window && window.navigator);
@@ -3060,47 +3065,93 @@
     return token;
   }
 
-  function renderFooterPrivacyNotice() {
-    const copyright = document.getElementById('footerCopyright');
-    if (!copyright || !copyright.parentElement) return;
-    let notice = document.getElementById('footerPrivacyNotice');
-    if (!notice) {
-      notice = createElement('div', 'footer-privacy-note');
-      notice.id = 'footerPrivacyNotice';
-      copyright.parentElement.append(notice);
+  function updateFooterVisitorCount(count) {
+    const countText = document.getElementById('footerVisitorCountText');
+    if (!countText) return;
+    if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {
+      const normalized = Math.floor(count);
+      countText.textContent = `${normalized.toLocaleString('en-US')} Visitors`;
+      return;
     }
-    notice.replaceChildren();
-    const optedOut = isAnalyticsOptedOut();
-    notice.append(
-      createElement(
-        'span',
-        'footer-privacy-copy',
-        optedOut
-          ? 'Privacy-first analytics is paused on this browser (no IP or personal data collected).'
-          : 'Privacy-first analytics: anonymous browser ID only, no IP addresses or personal data stored.'
-      )
-    );
-    const toggleBtn = createElement(
-      'button',
-      'footer-privacy-toggle',
-      optedOut ? 'Enable anonymous analytics' : 'Opt out'
-    );
-    toggleBtn.type = 'button';
-    toggleBtn.addEventListener('click', () => {
+    countText.textContent = 'Visitors —';
+  }
+
+  async function refreshPublicVisitorCounter() {
+    const countText = document.getElementById('footerVisitorCountText');
+    if (!countText) return;
+    if (visitorCountInFlight) return visitorCountInFlight;
+
+    const apiBase = window.PortfolioConfig && typeof window.PortfolioConfig.getApiBaseUrl === 'function'
+      ? window.PortfolioConfig.getApiBaseUrl()
+      : '';
+    if (!apiBase || typeof fetch !== 'function') {
+      updateFooterVisitorCount(null);
+      return;
+    }
+
+    visitorCountInFlight = (async () => {
       try {
-        if (!window.localStorage) return;
-        if (isAnalyticsOptedOut()) {
-          window.localStorage.removeItem(ANALYTICS_OPTOUT_KEY);
-        } else {
-          window.localStorage.setItem(ANALYTICS_OPTOUT_KEY, '1');
-          writeFirstPartyCookie(VISITOR_COOKIE_NAME, '', 0);
+        const res = await fetch(`${apiBase}/api/analytics/public-summary`, {
+          method: 'GET',
+          cache: 'no-store'
+        });
+        if (!res || !res.ok) {
+          if (!visitorCountLastFetchedAt) updateFooterVisitorCount(null);
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (data && typeof data.unique_visitors === 'number' && Number.isFinite(data.unique_visitors) && data.unique_visitors >= 0) {
+          visitorCountLastFetchedAt = Date.now();
+          updateFooterVisitorCount(data.unique_visitors);
+        } else if (!visitorCountLastFetchedAt) {
+          updateFooterVisitorCount(null);
         }
       } catch {
-        // Ignore storage failure
+        if (!visitorCountLastFetchedAt) updateFooterVisitorCount(null);
+      } finally {
+        visitorCountInFlight = null;
       }
-      renderFooterPrivacyNotice();
-    });
-    notice.append(toggleBtn);
+    })();
+    return visitorCountInFlight;
+  }
+
+  function stopVisitorCounterPolling() {
+    if (visitorCountIntervalId !== null) {
+      clearTimeout(visitorCountIntervalId);
+      visitorCountIntervalId = null;
+    }
+  }
+
+  function startVisitorCounterPolling() {
+    stopVisitorCounterPolling();
+    if (document.hidden || document.visibilityState === 'hidden') return;
+    visitorCountIntervalId = setTimeout(async () => {
+      visitorCountIntervalId = null;
+      if (document.hidden || document.visibilityState === 'hidden') return;
+      await refreshPublicVisitorCounter();
+      startVisitorCounterPolling();
+    }, VISITOR_COUNT_REFRESH_MS);
+    if (visitorCountIntervalId && typeof visitorCountIntervalId.unref === 'function') {
+      visitorCountIntervalId.unref();
+    }
+  }
+
+  function bindVisitorCounterVisibilityLifecycle() {
+    if (window.__portfolioVisitorCounterLifecycleBound) return;
+    window.__portfolioVisitorCounterLifecycleBound = true;
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden || document.visibilityState === 'hidden') {
+          stopVisitorCounterPolling();
+          return;
+        }
+        if (Date.now() - visitorCountLastFetchedAt >= 15000) {
+          refreshPublicVisitorCounter();
+        }
+        startVisitorCounterPolling();
+      });
+    }
+    startVisitorCounterPolling();
   }
 
   async function postAnalyticsEvent(payload) {
@@ -3119,6 +3170,9 @@
         const body = await res.json().catch(() => null);
         if (body && typeof body.visitor_id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(body.visitor_id)) {
           writeFirstPartyCookie(VISITOR_COOKIE_NAME, body.visitor_id, 31536000);
+        }
+        if (payload && payload.event_type === 'page_view') {
+          await refreshPublicVisitorCounter();
         }
       }
     } catch {
@@ -3159,9 +3213,12 @@
   }
 
   function schedulePublicAnalytics() {
-    renderFooterPrivacyNotice();
     const pathname = window.location && window.location.pathname ? window.location.pathname : '/';
     if (/\/admin/i.test(pathname) || document.body && document.body.classList.contains('admin-page')) return;
+
+    refreshPublicVisitorCounter();
+    bindVisitorCounterVisibilityLifecycle();
+
     if (isAnalyticsOptedOut()) return;
     if (window.__portfolioAnalyticsPageTracked) return;
     window.__portfolioAnalyticsPageTracked = true;
