@@ -1,4 +1,8 @@
+from datetime import datetime, timezone
+
 from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy.orm import Session
 
 from app.models.auth import AdminUser
 
@@ -540,3 +544,447 @@ def test_research_section_never_duplicates_or_enters_custom_order(
     assert sec_kinds["sec-cert-1"] == "custom"
     assert len(bundle["sectionEntries"]) == 1
     assert bundle["sectionEntries"][0]["title"] == "Square2Sanctuary: Your Personalized House Plan Generator"
+
+
+def test_public_bundle_cache_avoids_repeat_db_queries_and_generates_webp_for_all_image_roles(
+    client: TestClient,
+    admin_user: AdminUser,
+    mock_storage,
+    monkeypatch,
+) -> None:
+    import io
+    from PIL import Image
+    from app.services import portfolio_service
+
+    headers = _login_headers(client, admin_user)
+
+    img = Image.new("RGB", (1400, 1400), (35, 90, 160))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    large_jpeg = buf.getvalue()
+
+    for aid, role, activate in [
+        ("contact-photo-opt-1", "contact-photo", "contactPhotoAssetId"),
+        ("thumb-opt-1", "thumbnail", ""),
+        ("research-cover-opt-1", "research-cover-image", ""),
+    ]:
+        upload = client.post(
+            "/api/admin/assets",
+            headers=headers,
+            data={
+                "role": role,
+                "asset_id": aid,
+                "owner_id": "proj-1" if role == "thumbnail" else "contact",
+                **({"activate_setting": activate} if activate else {}),
+            },
+            files={"file": (f"{role}.jpg", large_jpeg, "image/jpeg")},
+        )
+        assert upload.status_code == 200
+        body = upload.json()
+        assert body["url"].endswith(f"{role}.jpg")
+        assert body["optimizedUrl"] and body["optimizedUrl"].endswith("display.webp")
+        assert client.get(f"/api/assets/{aid}").json()["optimizedUrl"] == body["optimizedUrl"]
+
+    # First call populates the public bundle cache
+    res1 = client.get("/api/portfolio")
+    assert res1.status_code == 200
+    etag1 = res1.headers["etag"]
+
+    # Subsequent calls (both 200 and 304) must serve from cache without calling get_portfolio_bundle again
+    def _fail_if_db_queried(*_args, **_kwargs):
+        raise AssertionError("Cached /api/portfolio request should not re-query database.")
+
+    monkeypatch.setattr(portfolio_service, "get_portfolio_bundle", _fail_if_db_queried)
+
+    cached_200 = client.get("/api/portfolio")
+    assert cached_200.status_code == 200
+    assert cached_200.headers["etag"] == etag1
+    assert cached_200.json()["assets"]["contact-photo-opt-1"]["optimizedUrl"].endswith("display.webp")
+
+    cached_304 = client.get("/api/portfolio", headers={"If-None-Match": f"W/{etag1}"})
+    assert cached_304.status_code == 304
+    assert cached_304.headers["etag"] == etag1
+
+    # Deleting thumbnail cleans up both original and optimized WebP object from storage
+    assert len([k for k in mock_storage.objects if "thumb-opt-1" in k]) == 2
+    assert client.delete("/api/admin/assets/thumb-opt-1", headers=headers).status_code == 200
+    assert len([k for k in mock_storage.objects if "thumb-opt-1" in k]) == 0
+
+
+def test_analytics_track_graceful_503_with_cors_when_db_unavailable(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    from sqlalchemy.exc import OperationalError
+    from app.services import analytics_service
+
+    def _raise_sql_error(*_args, **_kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("table missing"))
+
+    monkeypatch.setattr(analytics_service, "track_visit", _raise_sql_error)
+    res = client.post(
+        "/api/analytics/track",
+        headers={
+            "Origin": "https://koppalanaveen.github.io",
+            "User-Agent": "Mozilla/5.0",
+        },
+        json={
+            "visitor_id": "vid_graceful_503_test",
+            "visit_id": "vst_graceful_503_test",
+            "event_type": "page_view",
+            "path": "/",
+            "source": "public",
+        },
+    )
+    assert res.status_code == 503
+    assert res.headers.get("access-control-allow-origin") == "https://koppalanaveen.github.io"
+
+
+def test_cache_generation_prevents_stale_fill_during_concurrent_mutation_and_reads(
+    client: TestClient,
+    admin_user: AdminUser,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    import threading
+    from app.services import portfolio_service
+
+    headers = _login_headers(client, admin_user)
+    assert client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={"name": "Koppala Naveen", "professionalTitle": "Initial Title"},
+    ).status_code == 200
+
+    portfolio_service.invalidate_public_bundle_cache()
+    orig_get_bundle = portfolio_service.get_portfolio_bundle
+    entered_read = threading.Event()
+    allow_read_finish = threading.Event()
+    db_calls = 0
+
+    def _delayed_get_bundle(db, *, include_unpublished: bool):
+        nonlocal db_calls
+        db_calls += 1
+        res = orig_get_bundle(db, include_unpublished=include_unpublished)
+        if db_calls == 1:
+            entered_read.set()
+            assert allow_read_finish.wait(timeout=5.0)
+        return res
+
+    monkeypatch.setattr(portfolio_service, "get_portfolio_bundle", _delayed_get_bundle)
+
+    stale_result: list[str] = []
+
+    def _reader() -> None:
+        _etag, body = portfolio_service.get_cached_public_portfolio_payload(db_session)
+        stale_result.append(body.decode("utf-8"))
+
+    t = threading.Thread(target=_reader)
+    t.start()
+    assert entered_read.wait(timeout=5.0)
+
+    # Admin mutation commits and bumps generation while reader holds T0 snapshot
+    assert client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={"name": "Koppala Naveen", "professionalTitle": "Updated Title After Race"},
+    ).status_code == 200
+
+    allow_read_finish.set()
+    t.join(timeout=5.0)
+    assert "Initial Title" in stale_result[0]
+
+    # Cache must NOT have been poisoned by stale T0; next public GET reads fresh DB T1
+    fresh_res = client.get("/api/portfolio")
+    assert fresh_res.status_code == 200
+    assert fresh_res.json()["settings"]["professionalTitle"] == "Updated Title After Race"
+
+    # Concurrent misses serialize cleanly without extra DB hits
+    portfolio_service.invalidate_public_bundle_cache()
+    calls_before = db_calls
+    barrier = threading.Barrier(4)
+    concurrent_etags: list[str] = []
+
+    def _concurrent_reader() -> None:
+        barrier.wait(timeout=5.0)
+        etag, _body = portfolio_service.get_cached_public_portfolio_payload(db_session)
+        concurrent_etags.append(etag)
+
+    threads = [threading.Thread(target=_concurrent_reader) for _ in range(4)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=5.0)
+
+    assert len(set(concurrent_etags)) == 1
+    assert db_calls == calls_before + 1
+
+
+def test_backfill_preserves_active_profile_photo_and_ignores_orphaned_profile_assets(
+    db_session: Session,
+    mock_storage,
+) -> None:
+    import io
+    from PIL import Image
+    import httpx
+    from scripts.optimize_existing_images import backfill_optimized_variants
+    from app.models.portfolio import Asset, PortfolioSettings
+
+    def _make_jpeg(color: tuple[int, int, int]) -> bytes:
+        img = Image.new("RGB", (900, 900), color)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+        return buf.getvalue()
+
+    active_bytes = _make_jpeg((15, 65, 135))
+    orphan_bytes = _make_jpeg((180, 40, 40))
+    active_stored = mock_storage.upload_bytes(
+        storage_key="profile-photo/active-profile-orig.jpg",
+        data=active_bytes,
+        content_type="image/jpeg",
+    )
+    orphan_stored = mock_storage.upload_bytes(
+        storage_key="profile-photo/orphan-profile-orig.jpg",
+        data=orphan_bytes,
+        content_type="image/jpeg",
+    )
+    now_dt = datetime.now(timezone.utc)
+    db_session.add_all([
+        Asset(
+            id="profile-active-1",
+            owner_id="profile",
+            role="profile-photo",
+            filename="active.jpg",
+            mime_type="image/jpeg",
+            size_bytes=len(active_bytes),
+            storage_key=active_stored.storage_key,
+            public_url=active_stored.public_url,
+            sha256=active_stored.sha256,
+            created_at=now_dt,
+            updated_at=now_dt,
+        ),
+        Asset(
+            id="profile-orphan-z",
+            owner_id="profile",
+            role="profile-photo",
+            filename="orphan.jpg",
+            mime_type="image/jpeg",
+            size_bytes=len(orphan_bytes),
+            storage_key=orphan_stored.storage_key,
+            public_url=orphan_stored.public_url,
+            sha256=orphan_stored.sha256,
+            created_at=now_dt,
+            updated_at=now_dt,
+        ),
+        PortfolioSettings(
+            id="portfolio",
+            profile_photo_asset_id="profile-active-1",
+            created_at=now_dt.isoformat(),
+            updated_at=now_dt.isoformat(),
+            data={"id": "portfolio", "profilePhotoAssetId": "profile-active-1"},
+        ),
+    ])
+    db_session.commit()
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if "orphan" in str(request.url):
+            return httpx.Response(200, content=orphan_bytes)
+        return httpx.Response(200, content=active_bytes)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(_handler))
+
+    dry_summary = backfill_optimized_variants(
+        dry_run=True, db=db_session, storage=mock_storage, http_client=http_client
+    )
+    assert dry_summary == {"created": 2, "skipped": 0, "dry_run": 1}
+    assert len(mock_storage.objects) == 2
+
+    apply_summary = backfill_optimized_variants(
+        dry_run=False, db=db_session, storage=mock_storage, http_client=http_client
+    )
+    assert apply_summary == {"created": 2, "skipped": 0, "dry_run": 0}
+    settings_row = db_session.get(PortfolioSettings, "portfolio")
+    assert settings_row.data["profilePhotoOptimizedAssetId"] == "profile-active-1"
+    assert "profile-active-1" in settings_row.data["profilePhotoOptimizedUrl"]
+    assert "orphan" not in settings_row.data["profilePhotoOptimizedUrl"]
+
+    # If no active profile asset is configured, orphan must NEVER populate profilePhotoOptimized*
+    settings_row.profile_photo_asset_id = None
+    settings_row.data = {"id": "portfolio"}
+    db_session.commit()
+    backfill_optimized_variants(dry_run=False, db=db_session, storage=mock_storage, http_client=http_client)
+    settings_after = db_session.get(PortfolioSettings, "portfolio")
+    assert "profilePhotoOptimizedAssetId" not in settings_after.data
+
+
+def test_upload_replacement_preserves_old_storage_if_commit_fails_and_cleans_up_on_success(
+    client: TestClient,
+    admin_user: AdminUser,
+    db_session: Session,
+    mock_storage,
+    monkeypatch,
+) -> None:
+    import io
+    from PIL import Image
+
+    def _make_img(color: tuple[int, int, int]) -> bytes:
+        img = Image.new("RGB", (900, 900), color)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+        return buf.getvalue()
+
+    headers = _login_headers(client, admin_user)
+    res1 = client.post(
+        "/api/admin/assets",
+        headers=headers,
+        data={
+            "role": "profile-photo",
+            "asset_id": "profile-commit-1",
+            "owner_id": "profile",
+            "activate_setting": "profilePhotoAssetId",
+        },
+        files={"file": ("v1.jpg", _make_img((10, 20, 30)), "image/jpeg")},
+    )
+    assert res1.status_code == 200
+    v1_keys = sorted(k for k in mock_storage.objects if "profile-commit-1" in k)
+    assert len(v1_keys) == 2
+
+    # Simulate commit failure during replacement upload -> old Storage objects MUST remain intact
+    orig_commit = db_session.commit
+
+    def _failing_commit():
+        raise RuntimeError("Simulated commit failure")
+
+    monkeypatch.setattr(db_session, "commit", _failing_commit)
+    with pytest.raises(RuntimeError, match="Simulated commit failure"):
+        client.post(
+            "/api/admin/assets",
+            headers=headers,
+            data={
+                "role": "profile-photo",
+                "asset_id": "profile-commit-2",
+                "owner_id": "profile",
+                "activate_setting": "profilePhotoAssetId",
+            },
+            files={"file": ("v2.jpg", _make_img((40, 80, 120)), "image/jpeg")},
+        )
+    monkeypatch.setattr(db_session, "commit", orig_commit)
+    db_session.rollback()
+
+    for old_key in v1_keys:
+        assert old_key in mock_storage.objects
+    # Newly uploaded bytes are also preserved when DB commit fails
+    assert "profile-photo/profile-commit-2-v2.jpg" in mock_storage.objects
+
+    # Successful replacement removes old original and old WebP variant cleanly
+    res2 = client.post(
+        "/api/admin/assets",
+        headers=headers,
+        data={
+            "role": "profile-photo",
+            "asset_id": "profile-commit-2",
+            "owner_id": "profile",
+            "activate_setting": "profilePhotoAssetId",
+        },
+        files={"file": ("v2-final.jpg", _make_img((60, 100, 140)), "image/jpeg")},
+    )
+    assert res2.status_code == 200
+    for old_key in v1_keys:
+        assert old_key not in mock_storage.objects
+    assert res2.json()["url"].endswith("profile-commit-2-v2-final.jpg")
+    assert res2.json()["optimizedUrl"].endswith("profile-commit-2-display.webp")
+    assert "profile-photo/profile-commit-2-v2-final.jpg" in mock_storage.objects
+    assert "profile-photo/profile-commit-2-display.webp" in mock_storage.objects
+
+
+def test_identical_contact_photo_upload_generates_missing_webp_without_reuploading_original(
+    client: TestClient,
+    admin_user: AdminUser,
+    db_session: Session,
+    mock_storage,
+) -> None:
+    import hashlib
+    import io
+    from PIL import Image
+    from app.models.portfolio import Asset, PortfolioSettings
+
+    img = Image.new("RGB", (960, 960), (24, 54, 112))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    contact_bytes = buf.getvalue()
+
+    orig_stored = mock_storage.upload_bytes(
+        storage_key="contact-photo/contact-prewebp-1-orig.jpg",
+        data=contact_bytes,
+        content_type="image/jpeg",
+    )
+    now_dt = datetime.now(timezone.utc)
+    db_session.add_all([
+        Asset(
+            id="contact-prewebp-1",
+            owner_id="contact",
+            role="contact-photo",
+            filename="orig.jpg",
+            mime_type="image/jpeg",
+            size_bytes=len(contact_bytes),
+            storage_key=orig_stored.storage_key,
+            public_url=orig_stored.public_url,
+            sha256=hashlib.sha256(contact_bytes).hexdigest(),
+            created_at=now_dt,
+            updated_at=now_dt,
+        ),
+        PortfolioSettings(
+            id="portfolio",
+            contact_photo_asset_id="contact-prewebp-1",
+            created_at=now_dt.isoformat(),
+            updated_at=now_dt.isoformat(),
+            data={"id": "portfolio", "contactPhotoAssetId": "contact-prewebp-1"},
+        ),
+    ])
+    db_session.commit()
+
+    upload_calls: list[str] = []
+    orig_upload_bytes = mock_storage.upload_bytes
+
+    def _tracking_upload(*, storage_key: str, data: bytes, content_type: str):
+        upload_calls.append(storage_key)
+        return orig_upload_bytes(storage_key=storage_key, data=data, content_type=content_type)
+
+    mock_storage.upload_bytes = _tracking_upload
+    headers = _login_headers(client, admin_user)
+
+    # First identical upload must NOT re-upload original, ONLY generate/upload display.webp
+    first = client.post(
+        "/api/admin/assets",
+        headers=headers,
+        data={
+            "role": "contact-photo",
+            "asset_id": "contact-new-ignored",
+            "owner_id": "contact",
+            "activate_setting": "contactPhotoAssetId",
+        },
+        files={"file": ("orig.jpg", contact_bytes, "image/jpeg")},
+    )
+    assert first.status_code == 200
+    assert first.json()["id"] == "contact-prewebp-1"
+    assert first.json()["optimizedUrl"].endswith("display.webp")
+    assert upload_calls == ["contact-photo/contact-prewebp-1-display.webp"]
+
+    # Second identical upload now skips ALL Storage uploads
+    upload_calls.clear()
+    second = client.post(
+        "/api/admin/assets",
+        headers=headers,
+        data={
+            "role": "contact-photo",
+            "asset_id": "contact-new-ignored-2",
+            "owner_id": "contact",
+            "activate_setting": "contactPhotoAssetId",
+        },
+        files={"file": ("orig.jpg", contact_bytes, "image/jpeg")},
+    )
+    assert second.status_code == 200
+    assert second.json()["optimizedUrl"] == first.json()["optimizedUrl"]
+    assert upload_calls == []
+
+

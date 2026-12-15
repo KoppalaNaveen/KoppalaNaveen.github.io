@@ -11,9 +11,27 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preconnect" href="https://koppala-naveen-portfolio-api.onrender.com" crossorigin />
   <link rel="preconnect" href="https://grrqkqdsrgzentgwocym.supabase.co" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
   <link rel="stylesheet" href="styles.css?v=contact-circular-1" />
   <link rel="stylesheet" href="public-redesign.css?v=contact-circular-1" />
+  <script src="portfolio-config.js?v=centralized-1"></script>
+  <script>
+    (function (g) {
+      try {
+        if (!g.PortfolioConfig || !g.PortfolioConfig.isCentralizedEnabled()) return;
+        if (g.PortfolioAuthSession && g.PortfolioAuthSession.getAccessToken()) return;
+        var base = g.PortfolioConfig.getApiBaseUrl();
+        if (!base || typeof g.fetch !== 'function') return;
+        var url = base + '/api/portfolio';
+        g.__portfolioEarlyBundleFetch = {
+          url: url,
+          mode: 'public',
+          promise: g.fetch(url, { method: 'GET', cache: 'no-cache' })
+        };
+      } catch (_) {}
+    })(window);
+  </script>
 </head>
 <body class="public-portfolio">
   <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
@@ -388,9 +406,7 @@
     </footer>
   </dialog>
 
-  <script defer src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
   <script defer src="portfolio-defaults.js?v=contact-circular-1"></script>
-  <script defer src="portfolio-config.js?v=centralized-1"></script>
   <script defer src="portfolio-store.js?v=centralized-1"></script>
   <script defer src="portfolio-research.js?v=research-management-1"></script>
   <script defer src="portfolio-animations.js?v=editorial-redesign-4"></script>

@@ -1,6 +1,7 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -26,19 +27,28 @@ def track_public_visit(
     db: Session = Depends(get_db),
 ) -> AnalyticsTrackResponse:
     response.headers["Cache-Control"] = "no-store"
-    rate_id = analytics_service.hash_rate_limit_identifier(get_client_ip(request))
-    enforce_rate_limit(
-        db,
-        namespace="analytics-track",
-        identifier=rate_id,
-        max_requests=40,
-        window_seconds=60,
-    )
-    return analytics_service.track_visit(
-        db,
-        payload,
-        user_agent=request.headers.get("user-agent"),
-    )
+    try:
+        rate_id = analytics_service.hash_rate_limit_identifier(get_client_ip(request))
+        enforce_rate_limit(
+            db,
+            namespace="analytics-track",
+            identifier=rate_id,
+            max_requests=40,
+            window_seconds=60,
+        )
+        return analytics_service.track_visit(
+            db,
+            payload,
+            user_agent=request.headers.get("user-agent"),
+        )
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Visitor analytics unavailable.",
+        ) from exc
 
 
 @router.get("/api/admin/analytics/overview", response_model=AnalyticsOverviewResponse)

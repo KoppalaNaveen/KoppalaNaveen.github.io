@@ -61,10 +61,11 @@ def update_project(
 @router.delete("/projects/{project_id}", response_model=MessageResponse)
 def remove_project(
     project_id: str,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     storage: StorageProvider = Depends(storage_dependency),
 ) -> MessageResponse:
-    portfolio_service.delete_project(db, storage, project_id)
+    portfolio_service.delete_project(db, storage, project_id, background_tasks=background_tasks)
     return MessageResponse(message="Project deleted.")
 
 
@@ -117,10 +118,11 @@ def update_section(
 @router.delete("/sections/{section_id}", response_model=MessageResponse)
 def remove_section(
     section_id: str,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     storage: StorageProvider = Depends(storage_dependency),
 ) -> MessageResponse:
-    portfolio_service.delete_section(db, storage, section_id)
+    portfolio_service.delete_section(db, storage, section_id, background_tasks=background_tasks)
     return MessageResponse(message="Section deleted.")
 
 
@@ -143,10 +145,11 @@ def update_section_entry(
 @router.delete("/section-entries/{entry_id}", response_model=MessageResponse)
 def remove_section_entry(
     entry_id: str,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     storage: StorageProvider = Depends(storage_dependency),
 ) -> MessageResponse:
-    portfolio_service.delete_section_entry(db, storage, entry_id)
+    portfolio_service.delete_section_entry(db, storage, entry_id, background_tasks=background_tasks)
     return MessageResponse(message="Section entry deleted.")
 
 
@@ -162,10 +165,11 @@ def put_resume(payload: ResumeMetadataPayload, db: Session = Depends(get_db)) ->
 
 @router.delete("/resume", response_model=MessageResponse)
 def remove_resume(
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     storage: StorageProvider = Depends(storage_dependency),
 ) -> MessageResponse:
-    portfolio_service.delete_resume(db, storage)
+    portfolio_service.delete_resume(db, storage, background_tasks=background_tasks)
     return MessageResponse(message="Resume removed.")
 
 
@@ -184,7 +188,7 @@ async def upload_admin_asset(
     resolved_id = (asset_id or "").strip() or f"{role}-{uuid.uuid4()}"
     filename = file.filename or "asset"
     mime_type = (file.content_type or "application/octet-stream").strip().lower()
-    asset_out, replaced_storage_key = portfolio_service.upload_asset(
+    asset_out, _ = portfolio_service.upload_asset(
         db,
         storage,
         asset_id=resolved_id,
@@ -194,19 +198,19 @@ async def upload_admin_asset(
         mime_type=mime_type,
         data=data,
         activate_setting=(activate_setting or "").strip() or None,
+        background_tasks=background_tasks,
     )
-    if replaced_storage_key:
-        background_tasks.add_task(storage.delete_object, replaced_storage_key)
     return asset_out
 
 
 @router.delete("/assets/{asset_id}", response_model=MessageResponse)
 def remove_admin_asset(
     asset_id: str,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     storage: StorageProvider = Depends(storage_dependency),
 ) -> MessageResponse:
-    portfolio_service.delete_asset(db, storage, asset_id)
+    portfolio_service.delete_asset(db, storage, asset_id, background_tasks=background_tasks)
     return MessageResponse(message="Asset deleted.")
 
 

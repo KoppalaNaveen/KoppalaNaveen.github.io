@@ -629,3 +629,183 @@ test('Public portfolio applies unified global order across built-in and custom s
   await heroImg.dispatchEvent({ type: 'error' });
   assert.equal(heroImg.src, 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/orig.jpg');
 });
+
+test('Early preload consumption, cold-start 503 retry recovery, and contact/project image optimization fallback', async () => {
+  const { win, doc } = createDomEnv('https://koppalanaveen.github.io/');
+  const baseUrl = 'https://koppala-naveen-portfolio-api.onrender.com';
+  const bundlePayload = {
+    settings: {
+      id: 'portfolio',
+      profilePhotoAssetId: 'profile-opt-1',
+      contactPhotoAssetId: 'contact-opt-1'
+    },
+    projects: [],
+    learningEntries: [],
+    sections: [],
+    sectionEntries: [],
+    resume: null,
+    profilePhotoId: 'profile-opt-1',
+    contactPhotoId: 'contact-opt-1',
+    assets: {
+      'profile-opt-1': {
+        id: 'profile-opt-1',
+        role: 'profile-photo',
+        type: 'image/jpeg',
+        url: 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/orig.jpg',
+        optimizedUrl: 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/display.webp'
+      },
+      'contact-opt-1': {
+        id: 'contact-opt-1',
+        role: 'contact-photo',
+        type: 'image/jpeg',
+        url: 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/contact-photo/orig.jpg',
+        optimizedUrl: 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/contact-photo/display.webp'
+      }
+    }
+  };
+
+  let portfolioFetchCalls = 0;
+  win.PortfolioConfig = { isCentralizedEnabled: () => true, getApiBaseUrl: () => baseUrl };
+  win.PortfolioAuthSession = { getAccessToken: () => '' };
+  win.PortfolioSeedProjects = [];
+  win.PortfolioDefaultSettings = {};
+  win.PortfolioResearch = { isResearchSection: () => false, isResearchEntry: () => false };
+  // Early preload already started in <head>: Store consumes it without making a duplicate request
+  win.__portfolioEarlyBundleFetch = {
+    url: `${baseUrl}/api/portfolio`,
+    mode: 'public',
+    promise: Promise.resolve({ ok: true, status: 200, json: async () => structuredClone(bundlePayload) })
+  };
+  win.fetch = async (url) => {
+    if (String(url).includes('/api/portfolio')) portfolioFetchCalls += 1;
+    return { ok: true, status: 200, json: async () => structuredClone(bundlePayload) };
+  };
+
+  vm.runInNewContext(loadScript('portfolio-store.js'), win);
+  vm.runInNewContext(loadScript('portfolio-public.js'), win);
+  await new Promise((r) => setTimeout(r, 40));
+
+  assert.equal(portfolioFetchCalls, 0, 'Preloaded bundle in <head> must avoid a second /api/portfolio fetch');
+  const heroImg = doc.getElementById('profilePhoto');
+  const placeholder = doc.getElementById('profilePlaceholder');
+  assert.equal(heroImg.crossOrigin, 'anonymous');
+  assert.equal(heroImg.src, 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/display.webp');
+  assert.equal(placeholder.hidden, false, 'Placeholder stays visible while hero photo is still downloading');
+  await heroImg.dispatchEvent({ type: 'load' });
+  assert.equal(placeholder.hidden, true, 'Placeholder hides once hero photo loads');
+
+  const contactImg = doc.getElementById('contactProfilePhoto');
+  assert.equal(contactImg.src, 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/contact-photo/display.webp');
+  await contactImg.dispatchEvent({ type: 'error' });
+  assert.equal(contactImg.src, 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/contact-photo/orig.jpg');
+
+  // Verify cold-start 503 transient retry recovers hero photo cleanly without staying on KN
+  const retryEnv = createDomEnv('https://koppalanaveen.github.io/');
+  let attemptCount = 0;
+  retryEnv.win.PortfolioConfig = { isCentralizedEnabled: () => true, getApiBaseUrl: () => baseUrl };
+  retryEnv.win.PortfolioAuthSession = { getAccessToken: () => '' };
+  retryEnv.win.PortfolioSeedProjects = [];
+  retryEnv.win.PortfolioDefaultSettings = {};
+  retryEnv.win.PortfolioResearch = { isResearchSection: () => false, isResearchEntry: () => false };
+  retryEnv.win.fetch = async (url) => {
+    if (!String(url).includes('/api/portfolio')) {
+      return { ok: true, status: 200, json: async () => ({ recorded: true }) };
+    }
+    attemptCount += 1;
+    if (attemptCount === 1) {
+      return { ok: false, status: 503, json: async () => ({ detail: 'Waking up' }) };
+    }
+    return { ok: true, status: 200, json: async () => structuredClone(bundlePayload) };
+  };
+  vm.runInNewContext(loadScript('portfolio-store.js'), retryEnv.win);
+  vm.runInNewContext(loadScript('portfolio-public.js'), retryEnv.win);
+  await new Promise((r) => setTimeout(r, 1100));
+
+  assert.equal(attemptCount, 2, 'Transient 503 during Render wake-up should automatically retry');
+  assert.equal(
+    retryEnv.doc.getElementById('profilePhoto').src,
+    'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/display.webp'
+  );
+
+  // Verify EmailJS CDN is no longer eagerly blocking initial page load in index.html
+  const html = loadScript('index.html');
+  assert.doesNotMatch(html, /email\.min\.js/);
+  assert.match(html, /media="print" onload="this\.media='all'"/);
+});
+
+test('Early preload failure caps total attempts at 3 with 900ms/2000ms delays and recovers or stops cleanly', async () => {
+  const baseUrl = 'https://koppala-naveen-portfolio-api.onrender.com';
+  const successBundle = { settings: { id: 'portfolio' }, projects: [], learningEntries: [], sections: [], sectionEntries: [], assets: {}, resume: null };
+
+  // 1. Early preload fails 503 -> retry 1 (900ms) fails 503 -> retry 2 (2000ms) succeeds (3 total attempts)
+  const recEnv = createDomEnv('https://koppalanaveen.github.io/');
+  const recDelays = [];
+  let recRetryFetches = 0;
+  recEnv.win.PortfolioConfig = { isCentralizedEnabled: () => true, getApiBaseUrl: () => baseUrl };
+  recEnv.win.PortfolioAuthSession = { getAccessToken: () => '' };
+  recEnv.win.setTimeout = (fn, ms) => {
+    if (ms === 900 || ms === 2000) recDelays.push(ms);
+    return globalThis.setTimeout(fn, 1);
+  };
+  recEnv.win.__portfolioEarlyBundleFetch = {
+    url: `${baseUrl}/api/portfolio`,
+    mode: 'public',
+    promise: Promise.resolve({ ok: false, status: 503, json: async () => ({ detail: 'Waking up' }) })
+  };
+  recEnv.win.fetch = async () => {
+    recRetryFetches += 1;
+    if (recRetryFetches === 1) {
+      return { ok: false, status: 503, json: async () => ({ detail: 'Still waking' }) };
+    }
+    return { ok: true, status: 200, json: async () => structuredClone(successBundle) };
+  };
+  vm.runInNewContext(loadScript('portfolio-store.js'), recEnv.win);
+  const loaded = await recEnv.win.PortfolioStore.getPortfolioSettings();
+  assert.equal(loaded.id, 'portfolio');
+  assert.deepEqual(recDelays, [900, 2000]);
+  assert.equal(recRetryFetches, 2, '1 early preload + 2 retries = 3 total attempts');
+
+  // 2. Hard outage after failed early preload stops strictly at 3 total attempts (1 early + 2 retries)
+  const failEnv = createDomEnv('https://koppalanaveen.github.io/');
+  let failRetryFetches = 0;
+  const failDelays = [];
+  failEnv.win.PortfolioConfig = { isCentralizedEnabled: () => true, getApiBaseUrl: () => baseUrl };
+  failEnv.win.PortfolioAuthSession = { getAccessToken: () => '' };
+  failEnv.win.setTimeout = (fn, ms) => {
+    if (ms === 900 || ms === 2000) failDelays.push(ms);
+    return globalThis.setTimeout(fn, 1);
+  };
+  failEnv.win.__portfolioEarlyBundleFetch = {
+    url: `${baseUrl}/api/portfolio`,
+    mode: 'public',
+    promise: Promise.reject(Object.assign(new Error('Network down'), { name: 'TypeError' }))
+  };
+  failEnv.win.fetch = async () => {
+    failRetryFetches += 1;
+    return { ok: false, status: 504, json: async () => ({ detail: 'Gateway timeout' }) };
+  };
+  vm.runInNewContext(loadScript('portfolio-store.js'), failEnv.win);
+  await assert.rejects(() => failEnv.win.PortfolioStore.initialize([]), /Gateway timeout/);
+  assert.equal(failRetryFetches, 2, 'Total attempts including early preload must not exceed 3');
+  assert.deepEqual(failDelays, [900, 2000]);
+
+  // 3. Non-retryable 404 from early preload fails immediately with 0 retries
+  const errEnv = createDomEnv('https://koppalanaveen.github.io/');
+  let errFetches = 0;
+  errEnv.win.PortfolioConfig = { isCentralizedEnabled: () => true, getApiBaseUrl: () => baseUrl };
+  errEnv.win.PortfolioAuthSession = { getAccessToken: () => '' };
+  errEnv.win.__portfolioEarlyBundleFetch = {
+    url: `${baseUrl}/api/portfolio`,
+    mode: 'public',
+    promise: Promise.resolve({ ok: false, status: 404, json: async () => ({ detail: 'Missing' }) })
+  };
+  errEnv.win.fetch = async () => {
+    errFetches += 1;
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  vm.runInNewContext(loadScript('portfolio-store.js'), errEnv.win);
+  await assert.rejects(() => errEnv.win.PortfolioStore.initialize([]), /Request failed \(404\)/);
+  assert.equal(errFetches, 0, '404 from early preload must not retry');
+});
+
+

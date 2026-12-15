@@ -25,9 +25,7 @@ def _if_none_match_matches(header_value: str | None, etag: str) -> bool:
     return False
 
 
-def _conditional_json_response(request: Request, payload: dict | list | object, *, model_payload: dict) -> Response:
-    body_bytes = json.dumps(model_payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode("utf-8")
-    etag = f'"{hashlib.sha256(body_bytes).hexdigest()[:24]}"'
+def _conditional_bytes_response(request: Request, *, etag: str, body_bytes: bytes) -> Response:
     headers = {
         "Cache-Control": PUBLIC_CACHE_CONTROL,
         "ETag": etag,
@@ -38,10 +36,16 @@ def _conditional_json_response(request: Request, payload: dict | list | object, 
     return Response(content=body_bytes, status_code=status.HTTP_200_OK, media_type="application/json", headers=headers)
 
 
+def _conditional_json_response(request: Request, payload: dict | list | object, *, model_payload: dict) -> Response:
+    body_bytes = json.dumps(model_payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    etag = f'"{hashlib.sha256(body_bytes).hexdigest()[:24]}"'
+    return _conditional_bytes_response(request, etag=etag, body_bytes=body_bytes)
+
+
 @router.get("/portfolio", response_model=PortfolioBundleResponse)
 def get_public_portfolio(request: Request, db: Session = Depends(get_db)) -> Response:
-    bundle = portfolio_service.get_portfolio_bundle(db, include_unpublished=False)
-    return _conditional_json_response(request, bundle, model_payload=bundle.model_dump(mode="json"))
+    etag, body_bytes = portfolio_service.get_cached_public_portfolio_payload(db)
+    return _conditional_bytes_response(request, etag=etag, body_bytes=body_bytes)
 
 
 @router.get("/assets/{asset_id}", response_model=AssetOut)

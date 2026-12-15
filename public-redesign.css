@@ -581,7 +581,14 @@ body.public-portfolio .hero-profile::after {
   place-items: center;
 }
 
+.profile-stage-core > .profile-monogram,
+.profile-stage-core > .profile-photo {
+  grid-area: 1 / 1;
+}
+
 body.public-portfolio .profile-monogram {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   border-radius: 50%;
@@ -599,6 +606,7 @@ body.public-portfolio .profile-monogram {
 
 body.public-portfolio .profile-photo {
   position: relative;
+  z-index: 2;
   inset: auto;
   width: 100%;
   height: 100%;
@@ -609,6 +617,11 @@ body.public-portfolio .profile-photo {
   object-position: center;
   border: 6px solid #ffffff;
   box-shadow: 0 20px 44px rgba(17, 24, 39, 0.16);
+  transition: opacity 0.18s ease;
+}
+
+body.public-portfolio .profile-photo.is-image-loading {
+  opacity: 0;
 }
 
 .profile-caption-bar {

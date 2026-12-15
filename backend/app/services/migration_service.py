@@ -15,6 +15,7 @@ from app.models.portfolio import (
     SectionEntry,
 )
 from app.schemas.migration import BackupPayloadInput, MigrationReport
+from app.services.portfolio_service import invalidate_public_bundle_cache
 from app.services.storage import StorageProvider, build_storage_key, validate_asset_bytes
 
 
@@ -387,6 +388,7 @@ def run_backup_migration(
 
     if not dry_run:
         db.commit()
+        invalidate_public_bundle_cache()
 
     return MigrationReport(
         dryRun=dry_run,

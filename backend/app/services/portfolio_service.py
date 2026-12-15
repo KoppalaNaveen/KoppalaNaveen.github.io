@@ -1,10 +1,13 @@
 from datetime import datetime, timezone
 import hashlib
 import io
+import json
 import re
+import threading
+import time
 from typing import Any, Optional
 
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from PIL import Image, ImageOps
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -28,7 +31,7 @@ from app.schemas.portfolio import (
     SectionOrderUpdateRequest,
     SectionPayload,
 )
-from app.services.storage import StorageProvider, build_storage_key, validate_asset_bytes
+from app.services.storage import PDF_ROLES, StorageProvider, build_storage_key, validate_asset_bytes
 
 DEFAULT_BUILTIN_SECTION_ORDER: tuple[str, ...] = (
     "hero",
@@ -185,23 +188,91 @@ def normalize_global_section_order(
     }
 
 
-def _create_profile_webp_variant(
+ROLE_OPTIMIZED_MAX_EDGE: dict[str, int] = {
+    "profile-photo": 520,
+    "contact-photo": 720,
+    "thumbnail": 960,
+    "research-cover-image": 960,
+    "section-cover": 960,
+    "section-entry-cover": 960,
+    "section-entry-image": 960,
+    "screenshot": 1280,
+    "project-image": 1280,
+}
+
+PUBLIC_BUNDLE_CACHE_TTL_SECONDS = 30.0
+_public_bundle_cache_lock = threading.Lock()
+_public_bundle_cache_fill_lock = threading.Lock()
+_public_bundle_cache: dict[str, tuple[str, bytes, float]] = {}
+_public_bundle_cache_generation: int = 0
+
+
+def _cache_key_for_db(db: Session) -> str:
+    bind = db.get_bind()
+    if bind is None:
+        return "default"
+    return f"{bind.dialect.name}:{id(bind)}"
+
+
+def invalidate_public_bundle_cache() -> None:
+    """Clears the cached serialized public portfolio bundle and bumps generation after any mutation."""
+    global _public_bundle_cache_generation
+    with _public_bundle_cache_lock:
+        _public_bundle_cache_generation += 1
+        _public_bundle_cache.clear()
+
+
+def get_cached_public_portfolio_payload(db: Session) -> tuple[str, bytes]:
+    """Returns `(etag, utf8_json_bytes)` for `/api/portfolio`, preventing stale-write races across mutations."""
+    cache_key = _cache_key_for_db(db)
+    now = time.monotonic()
+    with _public_bundle_cache_lock:
+        cached = _public_bundle_cache.get(cache_key)
+        if cached is not None and now < cached[2]:
+            return cached[0], cached[1]
+
+    with _public_bundle_cache_fill_lock:
+        now = time.monotonic()
+        with _public_bundle_cache_lock:
+            cached = _public_bundle_cache.get(cache_key)
+            if cached is not None and now < cached[2]:
+                return cached[0], cached[1]
+            start_generation = _public_bundle_cache_generation
+
+        bundle = get_portfolio_bundle(db, include_unpublished=False)
+        model_payload = bundle.model_dump(mode="json")
+        body_bytes = json.dumps(model_payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode("utf-8")
+        etag = f'"{hashlib.sha256(body_bytes).hexdigest()[:24]}"'
+        expires_at = time.monotonic() + PUBLIC_BUNDLE_CACHE_TTL_SECONDS
+        with _public_bundle_cache_lock:
+            # Never store a snapshot whose generation was invalidated while querying/serializing
+            if _public_bundle_cache_generation == start_generation:
+                _public_bundle_cache[cache_key] = (etag, body_bytes, expires_at)
+        return etag, body_bytes
+
+
+def _create_optimized_webp_variant(
     data: bytes,
     *,
-    max_edge: int = 560,
-    quality: int = 84,
+    role: str = "profile-photo",
+    max_edge: Optional[int] = None,
+    quality: Optional[int] = None,
 ) -> Optional[bytes]:
     """Builds an optimized WebP display variant without modifying the original asset bytes."""
+    if role in PDF_ROLES:
+        return None
+    target_edge = max_edge or ROLE_OPTIMIZED_MAX_EDGE.get(role, 960)
+    target_quality = quality if quality is not None else (84 if role in ("profile-photo", "contact-photo") else 82)
     try:
         with Image.open(io.BytesIO(data)) as source:
             img = ImageOps.exif_transpose(source)
             is_webp = (source.format or "").upper() == "WEBP"
             width, height = img.size
-            if is_webp and max(width, height) <= max_edge and len(data) <= 35 * 1024:
+            if is_webp and max(width, height) <= target_edge and len(data) <= 45 * 1024:
                 return None
 
-            if max(width, height) > max_edge:
-                scale = max_edge / float(max(width, height))
+            if max(width, height) > target_edge:
+                scale = target_edge / float(max(width, height))
                 target_size = (max(1, round(width * scale)), max(1, round(height * scale)))
                 img = img.resize(target_size, Image.Resampling.LANCZOS)
 
@@ -209,13 +280,48 @@ def _create_profile_webp_variant(
                 img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
 
             out = io.BytesIO()
-            img.save(out, format="WEBP", quality=quality, method=6)
+            img.save(out, format="WEBP", quality=target_quality, method=6)
             variant_bytes = out.getvalue()
             if not variant_bytes:
+                return None
+            # Never replace an already tiny file with a larger WebP encoding of the same dimensions
+            if max(width, height) <= target_edge and len(variant_bytes) >= len(data):
                 return None
             return variant_bytes
     except Exception:
         return None
+
+
+def _create_profile_webp_variant(
+    data: bytes,
+    *,
+    max_edge: int = 520,
+    quality: int = 84,
+) -> Optional[bytes]:
+    return _create_optimized_webp_variant(data, role="profile-photo", max_edge=max_edge, quality=quality)
+
+
+def _resolve_optimized_url_from_settings(
+    asset_id: str,
+    asset_role: str,
+    settings_data: Optional[dict[str, Any]],
+) -> Optional[str]:
+    if not isinstance(settings_data, dict):
+        return None
+    variants = settings_data.get("optimizedImageVariants")
+    if isinstance(variants, dict):
+        entry = variants.get(asset_id)
+        if isinstance(entry, dict):
+            candidate = entry.get("url")
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        elif isinstance(entry, str) and entry.strip():
+            return entry.strip()
+    if asset_role == "profile-photo" and settings_data.get("profilePhotoOptimizedAssetId") == asset_id:
+        candidate = settings_data.get("profilePhotoOptimizedUrl")
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return None
 
 
 def serialize_asset(
@@ -225,13 +331,10 @@ def serialize_asset(
     optimized_url: Optional[str] = None,
 ) -> AssetOut:
     resolved_optimized = optimized_url
-    if resolved_optimized is None and db is not None and asset.role == "profile-photo":
+    if resolved_optimized is None and db is not None and asset.role not in PDF_ROLES:
         settings_row = db.get(PortfolioSettings, "portfolio")
         data = (settings_row.data or {}) if settings_row else {}
-        if data.get("profilePhotoOptimizedAssetId") == asset.id:
-            candidate = data.get("profilePhotoOptimizedUrl")
-            if isinstance(candidate, str) and candidate.strip():
-                resolved_optimized = candidate.strip()
+        resolved_optimized = _resolve_optimized_url_from_settings(asset.id, asset.role, data)
 
     return AssetOut(
         id=asset.id,
@@ -569,13 +672,11 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
             section_entries = [entry for entry in section_entries if entry["sectionId"] in published_section_ids]
         resume = raw.get("resumeRow")
         raw_assets = list(raw.get("assets") or [])
-        optimized_asset_id = (settings_data or {}).get("profilePhotoOptimizedAssetId")
-        optimized_asset_url = (settings_data or {}).get("profilePhotoOptimizedUrl")
         if include_unpublished:
             assets_map = {
                 item["id"]: AssetOut(
                     **item,
-                    optimizedUrl=optimized_asset_url if item["id"] == optimized_asset_id else None,
+                    optimizedUrl=_resolve_optimized_url_from_settings(item["id"], item["role"], settings_data),
                 )
                 for item in raw_assets
             }
@@ -586,7 +687,7 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
             assets_map = {
                 item["id"]: AssetOut(
                     **item,
-                    optimizedUrl=optimized_asset_url if item["id"] == optimized_asset_id else None,
+                    optimizedUrl=_resolve_optimized_url_from_settings(item["id"], item["role"], settings_data),
                 )
                 for item in raw_assets
                 if item["id"] in referenced_ids
@@ -666,12 +767,10 @@ def get_portfolio_bundle(db: Session, *, include_unpublished: bool) -> Portfolio
         )
         all_assets = list(db.scalars(select(Asset).where(Asset.id.in_(referenced_ids)))) if referenced_ids else []
 
-    optimized_asset_id = (settings_data or {}).get("profilePhotoOptimizedAssetId")
-    optimized_asset_url = (settings_data or {}).get("profilePhotoOptimizedUrl")
     assets_map = {
         asset.id: serialize_asset(
             asset,
-            optimized_url=optimized_asset_url if asset.id == optimized_asset_id else None,
+            optimized_url=_resolve_optimized_url_from_settings(asset.id, asset.role, settings_data),
         )
         for asset in all_assets
     }
@@ -712,20 +811,83 @@ def upsert_project(db: Session, payload: ProjectPayload) -> dict[str, Any]:
     existing.media = payload.media.model_dump()
     existing.updated_at = payload.updatedAt or now
     db.commit()
+    invalidate_public_bundle_cache()
     return serialize_project(existing)
 
 
-def delete_project(db: Session, storage: StorageProvider, project_id: str) -> None:
+def _safe_delete_storage_object(storage: StorageProvider, storage_key: str) -> None:
+    try:
+        storage.delete_object(storage_key)
+    except Exception:
+        pass
+
+
+def _enqueue_or_delete_storage_keys(
+    storage: StorageProvider,
+    keys_to_delete: list[str],
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> None:
+    unique_keys = list(
+        dict.fromkeys(
+            key.strip()
+            for key in keys_to_delete
+            if isinstance(key, str) and key.strip()
+        )
+    )
+    for key in unique_keys:
+        if background_tasks is not None:
+            background_tasks.add_task(_safe_delete_storage_object, storage, key)
+        else:
+            _safe_delete_storage_object(storage, key)
+
+
+def _collect_variant_keys_and_prune_settings(
+    db: Session,
+    assets: list[Asset],
+) -> list[str]:
+    if not assets:
+        return []
+    settings_row = db.get(PortfolioSettings, "portfolio")
+    if settings_row is None or not isinstance(settings_row.data, dict):
+        return []
+    next_data = dict(settings_row.data)
+    variants = dict(next_data.get("optimizedImageVariants") or {})
+    variant_keys_to_delete: list[str] = []
+    changed = False
+    for asset in assets:
+        removed = variants.pop(asset.id, None)
+        if removed is not None:
+            changed = True
+            opt_key = removed.get("key") if isinstance(removed, dict) else None
+            if isinstance(opt_key, str) and opt_key.strip() and opt_key.strip() != asset.storage_key:
+                variant_keys_to_delete.append(opt_key.strip())
+    if changed:
+        next_data["optimizedImageVariants"] = variants
+        settings_row.data = next_data
+        settings_row.updated_at = _iso_now()
+    return variant_keys_to_delete
+
+
+def delete_project(
+    db: Session,
+    storage: StorageProvider,
+    project_id: str,
+    *,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> None:
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
 
     owned_assets = list(db.scalars(select(Asset).where(Asset.owner_id == project_id)))
+    keys_to_delete = _collect_variant_keys_and_prune_settings(db, owned_assets)
     for asset in owned_assets:
-        storage.delete_object(asset.storage_key)
+        keys_to_delete.append(asset.storage_key)
         db.delete(asset)
     db.delete(project)
     db.commit()
+    invalidate_public_bundle_cache()
+    _enqueue_or_delete_storage_keys(storage, keys_to_delete, background_tasks)
 
 
 def upsert_learning_entry(db: Session, payload: LearningPayload) -> dict[str, Any]:
@@ -764,6 +926,7 @@ def upsert_learning_entry(db: Session, payload: LearningPayload) -> dict[str, An
     existing.extra_data = extra
     existing.updated_at = now
     db.commit()
+    invalidate_public_bundle_cache()
     return serialize_learning(existing)
 
 
@@ -773,6 +936,7 @@ def delete_learning_entry(db: Session, entry_id: str) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Learning entry not found.")
     db.delete(entry)
     db.commit()
+    invalidate_public_bundle_cache()
 
 
 def upsert_section(db: Session, payload: SectionPayload) -> dict[str, Any]:
@@ -817,10 +981,17 @@ def upsert_section(db: Session, payload: SectionPayload) -> dict[str, Any]:
     existing.extra_data = extra
     existing.updated_at = payload.updatedAt or now
     db.commit()
+    invalidate_public_bundle_cache()
     return serialize_section(existing)
 
 
-def delete_section(db: Session, storage: StorageProvider, section_id: str) -> None:
+def delete_section(
+    db: Session,
+    storage: StorageProvider,
+    section_id: str,
+    *,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> None:
     section = db.get(Section, section_id)
     if section is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found.")
@@ -828,11 +999,14 @@ def delete_section(db: Session, storage: StorageProvider, section_id: str) -> No
     entries = list(db.scalars(select(SectionEntry).where(SectionEntry.section_id == section_id)))
     owner_ids = [section_id, *[entry.id for entry in entries]]
     owned_assets = list(db.scalars(select(Asset).where(Asset.owner_id.in_(owner_ids))))
+    keys_to_delete = _collect_variant_keys_and_prune_settings(db, owned_assets)
     for asset in owned_assets:
-        storage.delete_object(asset.storage_key)
+        keys_to_delete.append(asset.storage_key)
         db.delete(asset)
     db.delete(section)
     db.commit()
+    invalidate_public_bundle_cache()
+    _enqueue_or_delete_storage_keys(storage, keys_to_delete, background_tasks)
 
 
 def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> dict[str, Any]:
@@ -952,6 +1126,7 @@ def update_sections_order(db: Session, payload: SectionOrderUpdateRequest) -> di
             archived_offset += 1
 
     db.commit()
+    invalidate_public_bundle_cache()
     return {
         "sectionOrder": global_order["all"],
         "builtInSectionOrder": global_order["builtIn"],
@@ -987,20 +1162,30 @@ def upsert_section_entry(db: Session, payload: SectionEntryPayload) -> dict[str,
     existing.published = bool(payload.published)
     existing.updated_at = payload.updatedAt or now
     db.commit()
+    invalidate_public_bundle_cache()
     return serialize_section_entry(existing)
 
 
-def delete_section_entry(db: Session, storage: StorageProvider, entry_id: str) -> None:
+def delete_section_entry(
+    db: Session,
+    storage: StorageProvider,
+    entry_id: str,
+    *,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> None:
     entry = db.get(SectionEntry, entry_id)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section entry not found.")
 
     owned_assets = list(db.scalars(select(Asset).where(Asset.owner_id == entry_id)))
+    keys_to_delete = _collect_variant_keys_and_prune_settings(db, owned_assets)
     for asset in owned_assets:
-        storage.delete_object(asset.storage_key)
+        keys_to_delete.append(asset.storage_key)
         db.delete(asset)
     db.delete(entry)
     db.commit()
+    invalidate_public_bundle_cache()
+    _enqueue_or_delete_storage_keys(storage, keys_to_delete, background_tasks)
 
 
 def update_portfolio_settings(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1015,6 +1200,9 @@ def update_portfolio_settings(db: Session, payload: dict[str, Any]) -> dict[str,
     merged["id"] = "portfolio"
     merged["createdAt"] = row.created_at or now
     merged["updatedAt"] = now
+
+    if "optimizedImageVariants" not in merged and isinstance(prev_data.get("optimizedImageVariants"), dict):
+        merged["optimizedImageVariants"] = prev_data["optimizedImageVariants"]
 
     if (
         merged.get("profilePhotoAssetId")
@@ -1054,7 +1242,96 @@ def update_portfolio_settings(db: Session, payload: dict[str, Any]) -> dict[str,
     row.contact_photo_asset_id = merged.get("contactPhotoAssetId") or None
     row.updated_at = now
     db.commit()
+    invalidate_public_bundle_cache()
     return merged
+
+
+def _generate_and_upload_variant(
+    storage: StorageProvider,
+    *,
+    data: bytes,
+    role: str,
+    asset_id: str,
+    storage_key: str,
+    fallback_public_url: str,
+    activate_setting: Optional[str],
+) -> tuple[Optional[str], Optional[str]]:
+    if role in PDF_ROLES:
+        return None, None
+    variant_bytes = _create_optimized_webp_variant(data, role=role)
+    if variant_bytes is not None:
+        variant_key = build_storage_key(role, asset_id, "display.webp")
+        if variant_key != storage_key:
+            stored_variant = storage.upload_bytes(
+                storage_key=variant_key,
+                data=variant_bytes,
+                content_type="image/webp",
+            )
+            return stored_variant.public_url, stored_variant.storage_key
+        return fallback_public_url, None
+    if role == "profile-photo" and activate_setting == "profilePhotoAssetId":
+        return fallback_public_url, None
+    return None, None
+
+
+def _persist_asset_variant_settings(
+    db: Session,
+    *,
+    asset: Asset,
+    now_iso: str,
+    new_optimized_url: Optional[str],
+    new_optimized_key: Optional[str],
+    activate_setting: Optional[str],
+) -> list[str]:
+    """Updates optimizedImageVariants / active photo pointers and returns obsolete Storage keys."""
+    settings_row = db.get(PortfolioSettings, "portfolio")
+    if settings_row is None:
+        settings_row = PortfolioSettings(id="portfolio", created_at=now_iso, data={})
+        db.add(settings_row)
+
+    next_data = dict(settings_row.data or {})
+    next_data["id"] = "portfolio"
+    next_data["updatedAt"] = now_iso
+    variants_map = dict(next_data.get("optimizedImageVariants") or {})
+    old_variant_entry = variants_map.get(asset.id)
+    old_variant_key = old_variant_entry.get("key") if isinstance(old_variant_entry, dict) else None
+
+    obsolete_keys: list[str] = []
+    if new_optimized_url:
+        variants_map[asset.id] = {
+            "url": new_optimized_url,
+            **({"key": new_optimized_key} if new_optimized_key else {}),
+        }
+        next_data["optimizedImageVariants"] = variants_map
+    elif asset.role not in PDF_ROLES and asset.id in variants_map:
+        variants_map.pop(asset.id, None)
+        next_data["optimizedImageVariants"] = variants_map
+
+    if isinstance(old_variant_key, str) and old_variant_key.strip():
+        cleaned_old = old_variant_key.strip()
+        if cleaned_old != new_optimized_key and cleaned_old != asset.storage_key:
+            obsolete_keys.append(cleaned_old)
+
+    if activate_setting in ("profilePhotoAssetId", "contactPhotoAssetId"):
+        next_data[activate_setting] = asset.id
+    if activate_setting == "profilePhotoAssetId":
+        settings_row.profile_photo_asset_id = asset.id
+        if new_optimized_url:
+            next_data["profilePhotoOptimizedUrl"] = new_optimized_url
+            next_data["profilePhotoOptimizedAssetId"] = asset.id
+        else:
+            next_data.pop("profilePhotoOptimizedUrl", None)
+            next_data.pop("profilePhotoOptimizedAssetId", None)
+        if new_optimized_key:
+            next_data["profilePhotoOptimizedKey"] = new_optimized_key
+        else:
+            next_data.pop("profilePhotoOptimizedKey", None)
+    elif activate_setting == "contactPhotoAssetId":
+        settings_row.contact_photo_asset_id = asset.id
+
+    settings_row.data = next_data
+    settings_row.updated_at = now_iso
+    return obsolete_keys
 
 
 def upload_asset(
@@ -1068,66 +1345,88 @@ def upload_asset(
     mime_type: str,
     data: bytes,
     activate_setting: Optional[str] = None,
+    background_tasks: Optional[BackgroundTasks] = None,
 ) -> tuple[AssetOut, Optional[str]]:
     validate_asset_bytes(role=role, mime_type=mime_type, data=data)
     incoming_sha256 = hashlib.sha256(data).hexdigest()
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
+    obsolete_keys: list[str] = []
     replaced_storage_key: Optional[str] = None
+    is_image_asset = role not in PDF_ROLES
 
-    settings_row: Optional[PortfolioSettings] = None
+    settings_row = db.get(PortfolioSettings, "portfolio")
+    previous_data = dict(settings_row.data or {}) if settings_row is not None else {}
     previous_asset_id: Optional[str] = None
     previous_optimized_key: Optional[str] = None
-    if activate_setting in ("profilePhotoAssetId", "contactPhotoAssetId"):
-        settings_row = db.get(PortfolioSettings, "portfolio")
-        if settings_row is not None:
-            previous_data = settings_row.data or {}
-            previous_asset_id = (
-                settings_row.profile_photo_asset_id
-                if activate_setting == "profilePhotoAssetId"
-                else settings_row.contact_photo_asset_id
-            )
-            if activate_setting == "profilePhotoAssetId":
-                candidate_key = previous_data.get("profilePhotoOptimizedKey")
-                if isinstance(candidate_key, str) and candidate_key.strip():
-                    previous_optimized_key = candidate_key.strip()
-            if previous_asset_id:
-                prev_asset = db.get(Asset, previous_asset_id)
-                has_variant_if_needed = (
-                    activate_setting != "profilePhotoAssetId"
-                    or bool(previous_data.get("profilePhotoOptimizedUrl"))
-                )
-                if prev_asset is not None and prev_asset.sha256 == incoming_sha256 and has_variant_if_needed:
-                    # Identical bytes already active; skip redundant Storage upload.
-                    existing_opt_url = (
-                        previous_data.get("profilePhotoOptimizedUrl")
-                        if activate_setting == "profilePhotoAssetId"
-                        and previous_data.get("profilePhotoOptimizedAssetId") == prev_asset.id
-                        else None
-                    )
-                    return serialize_asset(prev_asset, optimized_url=existing_opt_url), None
+    if settings_row is not None and activate_setting in ("profilePhotoAssetId", "contactPhotoAssetId"):
+        previous_asset_id = (
+            settings_row.profile_photo_asset_id
+            if activate_setting == "profilePhotoAssetId"
+            else settings_row.contact_photo_asset_id
+        )
+        if activate_setting == "profilePhotoAssetId":
+            candidate_key = previous_data.get("profilePhotoOptimizedKey")
+            if isinstance(candidate_key, str) and candidate_key.strip():
+                previous_optimized_key = candidate_key.strip()
+
+    # Check identical SHA-256 against either currently active photo asset or same asset_id
+    matching_asset: Optional[Asset] = None
+    if previous_asset_id:
+        prev_candidate = db.get(Asset, previous_asset_id)
+        if prev_candidate is not None and prev_candidate.sha256 == incoming_sha256:
+            matching_asset = prev_candidate
+    if matching_asset is None:
+        same_id_asset = db.get(Asset, asset_id)
+        if same_id_asset is not None and same_id_asset.role == role and same_id_asset.sha256 == incoming_sha256:
+            matching_asset = same_id_asset
+
+    if matching_asset is not None:
+        existing_opt_url = _resolve_optimized_url_from_settings(
+            matching_asset.id, matching_asset.role, previous_data
+        )
+        variants_map = previous_data.get("optimizedImageVariants")
+        has_variant_entry = isinstance(variants_map, dict) and matching_asset.id in variants_map
+        if not is_image_asset or (existing_opt_url and (has_variant_entry or activate_setting == "profilePhotoAssetId")):
+            return serialize_asset(matching_asset, optimized_url=existing_opt_url), None
+
+        # Original bytes already stored; generate missing WebP display variant without re-uploading original
+        new_opt_url, new_opt_key = _generate_and_upload_variant(
+            storage,
+            data=data,
+            role=matching_asset.role,
+            asset_id=matching_asset.id,
+            storage_key=matching_asset.storage_key,
+            fallback_public_url=matching_asset.public_url,
+            activate_setting=activate_setting,
+        )
+        # Ensure variants map persists an entry even if fallback_public_url equals original (e.g. tiny WebP)
+        persisted_url = new_opt_url or matching_asset.public_url
+        backfill_obsolete = _persist_asset_variant_settings(
+            db,
+            asset=matching_asset,
+            now_iso=now_iso,
+            new_optimized_url=persisted_url,
+            new_optimized_key=new_opt_key,
+            activate_setting=activate_setting,
+        )
+        db.commit()
+        invalidate_public_bundle_cache()
+        _enqueue_or_delete_storage_keys(storage, backfill_obsolete, background_tasks)
+        return serialize_asset(matching_asset, optimized_url=persisted_url), None
 
     storage_key = build_storage_key(role, asset_id, filename)
     stored = storage.upload_bytes(storage_key=storage_key, data=data, content_type=mime_type)
 
-    new_optimized_url: Optional[str] = None
-    new_optimized_key: Optional[str] = None
-    if role == "profile-photo" and activate_setting == "profilePhotoAssetId":
-        variant_bytes = _create_profile_webp_variant(data)
-        if variant_bytes is not None:
-            variant_key = build_storage_key(role, asset_id, "display.webp")
-            if variant_key != storage_key:
-                stored_variant = storage.upload_bytes(
-                    storage_key=variant_key,
-                    data=variant_bytes,
-                    content_type="image/webp",
-                )
-                new_optimized_url = stored_variant.public_url
-                new_optimized_key = stored_variant.storage_key
-            else:
-                new_optimized_url = stored.public_url
-        else:
-            new_optimized_url = stored.public_url
+    new_optimized_url, new_optimized_key = _generate_and_upload_variant(
+        storage,
+        data=data,
+        role=role,
+        asset_id=asset_id,
+        storage_key=storage_key,
+        fallback_public_url=stored.public_url,
+        activate_setting=activate_setting,
+    )
 
     existing = db.get(Asset, asset_id)
     if existing is None:
@@ -1148,6 +1447,7 @@ def upload_asset(
     else:
         if existing.storage_key != stored.storage_key:
             replaced_storage_key = existing.storage_key
+            obsolete_keys.append(existing.storage_key)
         existing.owner_id = owner_id
         existing.role = role
         existing.filename = filename
@@ -1158,50 +1458,55 @@ def upload_asset(
         existing.sha256 = stored.sha256
         existing.updated_at = now_dt
 
-    if activate_setting in ("profilePhotoAssetId", "contactPhotoAssetId"):
+    if is_image_asset or activate_setting in ("profilePhotoAssetId", "contactPhotoAssetId"):
         db.flush()
-        if settings_row is None:
-            settings_row = PortfolioSettings(id="portfolio", created_at=now_iso, data={})
-            db.add(settings_row)
-        next_data = dict(settings_row.data or {})
-        next_data["id"] = "portfolio"
-        next_data[activate_setting] = existing.id
-        next_data["updatedAt"] = now_iso
-        settings_row.data = next_data
-        if activate_setting == "profilePhotoAssetId":
-            settings_row.profile_photo_asset_id = existing.id
-            if new_optimized_url:
-                next_data["profilePhotoOptimizedUrl"] = new_optimized_url
-                next_data["profilePhotoOptimizedAssetId"] = existing.id
-            else:
-                next_data.pop("profilePhotoOptimizedUrl", None)
-                next_data.pop("profilePhotoOptimizedAssetId", None)
-            if new_optimized_key:
-                next_data["profilePhotoOptimizedKey"] = new_optimized_key
-            else:
-                next_data.pop("profilePhotoOptimizedKey", None)
-        else:
-            settings_row.contact_photo_asset_id = existing.id
-        settings_row.data = next_data
-        settings_row.updated_at = now_iso
+        variant_obsolete = _persist_asset_variant_settings(
+            db,
+            asset=existing,
+            now_iso=now_iso,
+            new_optimized_url=new_optimized_url,
+            new_optimized_key=new_optimized_key,
+            activate_setting=activate_setting,
+        )
+        obsolete_keys.extend(variant_obsolete)
 
-        if previous_optimized_key and previous_optimized_key != new_optimized_key:
-            try:
-                storage.delete_object(previous_optimized_key)
-            except Exception:
-                pass
+        if previous_optimized_key and previous_optimized_key != new_optimized_key and previous_optimized_key != stored.storage_key:
+            obsolete_keys.append(previous_optimized_key)
 
         if previous_asset_id and previous_asset_id != existing.id:
+            settings_row_refreshed = db.get(PortfolioSettings, "portfolio")
+            if settings_row_refreshed is not None and isinstance(settings_row_refreshed.data, dict):
+                next_data = dict(settings_row_refreshed.data)
+                variants_map = dict(next_data.get("optimizedImageVariants") or {})
+                prev_entry = variants_map.pop(previous_asset_id, None)
+                if prev_entry is not None:
+                    next_data["optimizedImageVariants"] = variants_map
+                    settings_row_refreshed.data = next_data
+                    prev_entry_key = prev_entry.get("key") if isinstance(prev_entry, dict) else None
+                    if isinstance(prev_entry_key, str) and prev_entry_key.strip():
+                        cleaned_prev = prev_entry_key.strip()
+                        if cleaned_prev != new_optimized_key and cleaned_prev != stored.storage_key:
+                            obsolete_keys.append(cleaned_prev)
             old_asset = db.get(Asset, previous_asset_id)
             if old_asset is not None:
-                replaced_storage_key = old_asset.storage_key
+                if old_asset.storage_key != stored.storage_key:
+                    replaced_storage_key = old_asset.storage_key
+                    obsolete_keys.append(old_asset.storage_key)
                 db.delete(old_asset)
 
     db.commit()
-    return serialize_asset(existing, optimized_url=new_optimized_url), replaced_storage_key
+    invalidate_public_bundle_cache()
+    _enqueue_or_delete_storage_keys(storage, obsolete_keys, background_tasks)
+    return serialize_asset(existing, optimized_url=new_optimized_url), (None if background_tasks is not None else replaced_storage_key)
 
 
-def delete_asset(db: Session, storage: StorageProvider, asset_id: str) -> None:
+def delete_asset(
+    db: Session,
+    storage: StorageProvider,
+    asset_id: str,
+    *,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> None:
     asset = db.get(Asset, asset_id)
     if asset is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found.")
@@ -1210,6 +1515,7 @@ def delete_asset(db: Session, storage: StorageProvider, asset_id: str) -> None:
     if resume is not None and resume.asset_id == asset_id:
         db.delete(resume)
 
+    keys_to_delete: list[str] = [asset.storage_key]
     settings_row = db.get(PortfolioSettings, "portfolio")
     if settings_row is not None:
         updated_data = dict(settings_row.data or {})
@@ -1221,10 +1527,15 @@ def delete_asset(db: Session, storage: StorageProvider, asset_id: str) -> None:
             updated_data.pop("profilePhotoOptimizedUrl", None)
             updated_data.pop("profilePhotoOptimizedAssetId", None)
             if isinstance(opt_key, str) and opt_key.strip() and opt_key.strip() != asset.storage_key:
-                try:
-                    storage.delete_object(opt_key.strip())
-                except Exception:
-                    pass
+                keys_to_delete.append(opt_key.strip())
+            changed = True
+        variants = dict(updated_data.get("optimizedImageVariants") or {})
+        removed_variant = variants.pop(asset_id, None)
+        if removed_variant is not None:
+            updated_data["optimizedImageVariants"] = variants
+            variant_key = removed_variant.get("key") if isinstance(removed_variant, dict) else None
+            if isinstance(variant_key, str) and variant_key.strip() and variant_key.strip() != asset.storage_key:
+                keys_to_delete.append(variant_key.strip())
             changed = True
         if settings_row.contact_photo_asset_id == asset_id:
             settings_row.contact_photo_asset_id = None
@@ -1234,9 +1545,10 @@ def delete_asset(db: Session, storage: StorageProvider, asset_id: str) -> None:
             settings_row.data = updated_data
             settings_row.updated_at = _iso_now()
 
-    storage.delete_object(asset.storage_key)
     db.delete(asset)
     db.commit()
+    invalidate_public_bundle_cache()
+    _enqueue_or_delete_storage_keys(storage, keys_to_delete, background_tasks)
 
 
 def activate_resume(db: Session, payload: ResumeMetadataPayload) -> dict[str, Any]:
@@ -1268,18 +1580,27 @@ def activate_resume(db: Session, payload: ResumeMetadataPayload) -> dict[str, An
         existing.updated_at = payload.updatedAt
 
     db.commit()
+    invalidate_public_bundle_cache()
     return serialize_resume(existing) or {}
 
 
-def delete_resume(db: Session, storage: StorageProvider) -> None:
+def delete_resume(
+    db: Session,
+    storage: StorageProvider,
+    *,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> None:
     existing = db.get(ResumeMetadata, "resume-pdf")
     if existing is None:
         return
     asset_id = existing.asset_id
     db.delete(existing)
     db.flush()
+    keys_to_delete: list[str] = []
     asset = db.get(Asset, asset_id)
     if asset is not None and asset.role == "resume":
-        storage.delete_object(asset.storage_key)
+        keys_to_delete.append(asset.storage_key)
         db.delete(asset)
     db.commit()
+    invalidate_public_bundle_cache()
+    _enqueue_or_delete_storage_keys(storage, keys_to_delete, background_tasks)

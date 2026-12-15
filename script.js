@@ -103,8 +103,44 @@ if (footerBackToTop) footerBackToTop.addEventListener('click', scrollTopSmooth);
 const EMAILJS_PUBLIC_KEY = 'kW-Soc2uIwfSJTpWM';
 const EMAILJS_SERVICE_ID = 'service_b1oy95a';
 const EMAILJS_TEMPLATE_ID = 'template_gpe0cyf';
+const EMAILJS_SDK_URL = 'https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js';
+let emailjsLoadPromise = null;
+let emailjsInitialized = false;
+
+function ensureEmailJsReady() {
+  if (window.emailjs) {
+    if (!emailjsInitialized) {
+      window.emailjs.init({ publicKey: EMAILJS_PUBLIC_KEY });
+      emailjsInitialized = true;
+    }
+    return Promise.resolve(window.emailjs);
+  }
+  if (emailjsLoadPromise) return emailjsLoadPromise;
+  emailjsLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = EMAILJS_SDK_URL;
+    script.async = true;
+    script.crossOrigin = 'anonymous';
+    script.onload = () => {
+      if (window.emailjs && !emailjsInitialized) {
+        window.emailjs.init({ publicKey: EMAILJS_PUBLIC_KEY });
+        emailjsInitialized = true;
+      }
+      if (window.emailjs) resolve(window.emailjs);
+      else reject(new Error('EmailJS SDK unavailable after loading.'));
+    };
+    script.onerror = () => {
+      emailjsLoadPromise = null;
+      reject(new Error('Could not load EmailJS SDK.'));
+    };
+    document.head.append(script);
+  });
+  return emailjsLoadPromise;
+}
+
 if (window.emailjs) {
   window.emailjs.init({ publicKey: EMAILJS_PUBLIC_KEY });
+  emailjsInitialized = true;
 }
 
 const contactForm = document.getElementById('contactForm');
@@ -112,6 +148,23 @@ const contactSubmit = document.getElementById('contactSubmit');
 const formStatus = document.getElementById('formStatus');
 const formFields = contactForm.querySelectorAll('input, textarea');
 let isSubmitting = false;
+
+contactForm.addEventListener('focusin', () => {
+  ensureEmailJsReady().catch(() => null);
+}, { once: true });
+
+if ('IntersectionObserver' in window) {
+  const contactSectionEl = document.getElementById('contact');
+  if (contactSectionEl) {
+    const contactSdkObserver = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        contactSdkObserver.disconnect();
+        ensureEmailJsReady().catch(() => null);
+      }
+    }, { rootMargin: '250px 0px' });
+    contactSdkObserver.observe(contactSectionEl);
+  }
+}
 
 formFields.forEach((field) => {
   field.addEventListener('input', () => field.setCustomValidity(''));
@@ -128,7 +181,7 @@ contactForm.addEventListener('submit', async (event) => {
 
   const configReady = [EMAILJS_PUBLIC_KEY, EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID]
     .every((value) => value && !value.startsWith('YOUR_'));
-  if (!configReady || !window.emailjs) {
+  if (!configReady) {
     formStatus.textContent = 'The contact service is temporarily unavailable. Please try again later.';
     formStatus.classList.add('error');
     return;
@@ -149,7 +202,8 @@ contactForm.addEventListener('submit', async (event) => {
   };
 
   try {
-    await window.emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, templateParams);
+    const emailjsClient = await ensureEmailJsReady();
+    await emailjsClient.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, templateParams);
     formStatus.textContent = 'Message sent successfully. Thank you for reaching out!';
     contactForm.reset();
   } catch (error) {

@@ -1049,6 +1049,16 @@
     return '';
   }
 
+  function resolveAssetVariants(asset) {
+    const preferredUrl = resolveAssetUrl(asset, { preferOptimized: true });
+    const originalUrl = resolveAssetUrl(asset, { preferOptimized: false });
+    return {
+      preferredUrl,
+      originalUrl,
+      fallbackUrl: originalUrl && originalUrl !== preferredUrl ? originalUrl : ''
+    };
+  }
+
   function revokeAssetUrl(url) {
     if (typeof url === 'string' && url.startsWith('blob:')) {
       URL.revokeObjectURL(url);
@@ -1204,6 +1214,61 @@
     return response.json();
   }
 
+  function isRetryablePublicBundleError(error) {
+    if (!error) return false;
+    if (typeof error.status === 'number') {
+      return error.status === 502 || error.status === 503 || error.status === 504;
+    }
+    return error.name === 'TypeError' || /network|fetch|timed?\s*out/i.test(String(error.message || ''));
+  }
+
+  async function fetchPublicBundleWithEarlyPreloadAndRetry() {
+    const baseUrl = global.PortfolioConfig.getApiBaseUrl();
+    const targetUrl = `${baseUrl}/api/portfolio`;
+    const maxTotalAttempts = 3;
+    const retryDelays = [900, 2000];
+    let attemptsMade = 0;
+
+    if (global.__portfolioEarlyBundleFetch && global.__portfolioEarlyBundleFetch.mode === 'public') {
+      const early = global.__portfolioEarlyBundleFetch;
+      global.__portfolioEarlyBundleFetch = null;
+      if (early && early.url === targetUrl && early.promise) {
+        attemptsMade = 1;
+        try {
+          const earlyRes = await early.promise;
+          if (earlyRes && earlyRes.ok) {
+            return earlyRes.json();
+          }
+          const statusErr = new Error(`Request failed (${earlyRes ? earlyRes.status : 'unknown'}).`);
+          statusErr.status = earlyRes ? earlyRes.status : 0;
+          if (!isRetryablePublicBundleError(statusErr)) {
+            throw statusErr;
+          }
+        } catch (err) {
+          if (!isRetryablePublicBundleError(err)) {
+            throw err;
+          }
+        }
+      }
+    }
+
+    while (attemptsMade < maxTotalAttempts) {
+      if (attemptsMade > 0) {
+        const delayMs = retryDelays[attemptsMade - 1] || 2000;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+      attemptsMade += 1;
+      try {
+        return await apiFetch('/api/portfolio', { method: 'GET', cache: 'no-cache' }, { requireAuth: false });
+      } catch (err) {
+        if (attemptsMade >= maxTotalAttempts || !isRetryablePublicBundleError(err)) {
+          throw err;
+        }
+      }
+    }
+    throw new Error('Could not load portfolio data.');
+  }
+
   async function fetchRemoteBundle(force = false) {
     const hasToken = Boolean(global.PortfolioAuthSession && global.PortfolioAuthSession.getAccessToken());
     const desiredMode = hasToken ? 'admin' : 'public';
@@ -1214,11 +1279,10 @@
       return remoteBundlePromise;
     }
     remoteBundleMode = desiredMode;
-    remoteBundlePromise = apiFetch(
-      desiredMode === 'admin' ? '/api/admin/portfolio' : '/api/portfolio',
-      { method: 'GET', cache: 'no-cache' },
-      { requireAuth: desiredMode === 'admin' }
-    ).then((bundle) => {
+    const loader = desiredMode === 'admin'
+      ? () => apiFetch('/api/admin/portfolio', { method: 'GET', cache: 'no-cache' }, { requireAuth: true })
+      : () => fetchPublicBundleWithEarlyPreloadAndRetry();
+    remoteBundlePromise = loader().then((bundle) => {
       remoteBundleCache = bundle;
       return bundle;
     }).finally(() => {
@@ -1784,6 +1848,7 @@
     mergeData: delegate('mergeData'),
     replaceAllData: delegate('replaceAllData'),
     resolveAssetUrl,
+    resolveAssetVariants,
     revokeAssetUrl,
     downloadAssetFromUrl,
     bindCrossOriginDownload,

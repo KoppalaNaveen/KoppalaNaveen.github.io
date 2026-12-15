@@ -446,7 +446,7 @@ test('Experience and Research cards render compact initially and expand/collapse
   vm.runInContext(loadScript('portfolio-store.js'), sandbox);
   vm.runInContext(loadScript('portfolio-research.js'), sandbox);
   vm.runInContext(loadScript('portfolio-public.js'), sandbox);
-  await new Promise((r) => setTimeout(r, 40));
+  await new Promise((r) => setTimeout(r, 80));
 
   // Verify Experience cards start compact cleanly without inline full description
   const expItems = doc.getElementById('experienceTimeline').querySelectorAll('.experience-item');
