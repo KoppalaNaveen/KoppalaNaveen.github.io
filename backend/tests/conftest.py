@@ -22,6 +22,7 @@ from app.routers.auth import email_sender_dependency
 from app.routers.portfolio_admin import storage_dependency
 from app.security.password import hash_password
 from app.security.rate_limit import reset_rate_limits
+from app.services.analytics_service import invalidate_public_analytics_cache
 from app.services.portfolio_service import invalidate_public_bundle_cache
 from app.services.storage import InMemoryStorageProvider
 
@@ -29,6 +30,7 @@ from app.services.storage import InMemoryStorageProvider
 @pytest.fixture(autouse=True)
 def _clear_rate_limits() -> None:
     reset_rate_limits()
+    invalidate_public_analytics_cache()
     invalidate_public_bundle_cache()
 
 

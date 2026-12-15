@@ -80,6 +80,10 @@ class AnalyticsTrackResponse(BaseModel):
     reason: Optional[str] = None
 
 
+class AnalyticsPublicSummaryResponse(BaseModel):
+    unique_visitors: int
+
+
 class AnalyticsDailyPoint(BaseModel):
     date: str
     page_views: int

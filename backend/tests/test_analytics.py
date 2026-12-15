@@ -258,3 +258,99 @@ def test_alembic_visitor_analytics_migration_upgrade_and_downgrade(tmp_path) -> 
     assert "analytics_visitors" not in tables_after_downgrade
     assert "projects" in tables_after_downgrade
     engine.dispose()
+
+
+def test_public_summary_returns_only_unique_visitors_and_updates_without_double_counting(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    reset_rate_limits()
+    analytics_service.invalidate_public_analytics_cache()
+
+    initial = client.get("/api/analytics/public-summary")
+    assert initial.status_code == 200
+    assert initial.headers.get("cache-control") == "public, max-age=15, must-revalidate"
+    assert initial.json() == {"unique_visitors": 0}
+
+    # New anonymous visitor increments unique_visitors cleanly
+    v1_first = client.post(
+        "/api/analytics/track",
+        headers={"User-Agent": "Mozilla/5.0 Chrome/126.0"},
+        json={
+            "visitor_id": "vid_footer_one_123456",
+            "visit_id": "vst_footer_1",
+            "event_type": "page_view",
+            "path": "/",
+            "source": "public",
+        },
+    )
+    assert v1_first.status_code == 200 and v1_first.json()["recorded"] is True
+
+    after_v1 = client.get("/api/analytics/public-summary")
+    assert after_v1.status_code == 200
+    assert after_v1.json() == {"unique_visitors": 1}
+
+    # Same visitor returning on a later day/visit must NOT inflate unique_visitors
+    analytics_service.track_visit(
+        db_session,
+        AnalyticsTrackRequest(
+            visitor_id="vid_footer_one_123456",
+            visit_id="vst_footer_1b",
+            event_type="page_view",
+            path="/",
+            source="public",
+        ),
+        user_agent="Mozilla/5.0 Chrome/126.0",
+        now_override=datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc),
+    )
+    assert client.get("/api/analytics/public-summary").json() == {"unique_visitors": 1}
+
+    # Second distinct visitor increments unique_visitors to 2
+    v2 = client.post(
+        "/api/analytics/track",
+        headers={"User-Agent": "Mozilla/5.0 Firefox/131.0"},
+        json={
+            "visitor_id": "vid_footer_two_654321",
+            "visit_id": "vst_footer_2",
+            "event_type": "page_view",
+            "path": "/",
+            "source": "public",
+        },
+    )
+    assert v2.status_code == 200 and v2.json()["recorded"] is True
+    assert client.get("/api/analytics/public-summary").json() == {"unique_visitors": 2}
+
+    # Admin visits, bots, health checks, and repeated public-summary polls must NEVER count
+    client.post(
+        "/api/analytics/track",
+        headers={"User-Agent": "Mozilla/5.0"},
+        json={"visitor_id": "vid_admin_ignored_1234", "visit_id": "vst_admin", "event_type": "page_view", "path": "/admin.html", "source": "public"},
+    )
+    client.post(
+        "/api/analytics/track",
+        headers={"User-Agent": "Googlebot/2.1 (+http://www.google.com/bot.html)"},
+        json={"visitor_id": "vid_bot_ignored_123456", "visit_id": "vst_bot", "event_type": "page_view", "path": "/", "source": "public"},
+    )
+    client.get("/health")
+    for _ in range(3):
+        poll = client.get("/api/analytics/public-summary")
+        assert poll.status_code == 200
+        assert set(poll.json().keys()) == {"unique_visitors"}
+        assert poll.json()["unique_visitors"] == 2
+
+    # Cache hit avoids extra DB query
+    def _fail_db(*_args, **_kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("db down"))
+
+    monkeypatch.setattr(db_session, "execute", _fail_db)
+    assert client.get("/api/analytics/public-summary").json() == {"unique_visitors": 2}
+
+    # Cache miss during DB outage returns CORS-safe 503
+    analytics_service.invalidate_public_analytics_cache()
+    err_res = client.get("/api/analytics/public-summary", headers={"Origin": "https://koppalanaveen.github.io"})
+    assert err_res.status_code == 503
+    assert err_res.headers.get("access-control-allow-origin") == "https://koppalanaveen.github.io"
+

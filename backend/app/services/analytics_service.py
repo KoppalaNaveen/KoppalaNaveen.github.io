@@ -3,6 +3,8 @@ from datetime import date, datetime, timedelta, timezone
 import hashlib
 import re
 import secrets
+import threading
+import time
 from typing import Optional
 
 from fastapi import HTTPException, status
@@ -20,12 +22,32 @@ from app.schemas.analytics import (
     AnalyticsDailyResponse,
     AnalyticsMonthlyPoint,
     AnalyticsOverviewResponse,
+    AnalyticsPublicSummaryResponse,
     AnalyticsSectionPoint,
     AnalyticsTrackRequest,
     AnalyticsTrackResponse,
 )
 
 PAGE_VIEW_DEDUPE_SECONDS = 10
+PUBLIC_SUMMARY_CACHE_TTL_SECONDS = 15.0
+_summary_cache_lock = threading.Lock()
+_summary_cache: dict[str, tuple[int, float]] = {}
+_summary_cache_generation: int = 0
+
+
+def _summary_cache_key(db: Session) -> str:
+    bind = db.get_bind()
+    if bind is None:
+        return "default"
+    return f"{bind.dialect.name}:{id(bind)}"
+
+
+def invalidate_public_analytics_cache() -> None:
+    """Clears cached public visitor summary count after a new unique visitor commits."""
+    global _summary_cache_generation
+    with _summary_cache_lock:
+        _summary_cache_generation += 1
+        _summary_cache.clear()
 
 BOT_UA_RE = re.compile(
     r"(bot|crawler|spider|slurp|mediapartners|bingpreview|facebookexternalhit|"
@@ -198,6 +220,8 @@ def track_visit(
             now=now,
         )
         db.commit()
+        if is_new_visitor:
+            invalidate_public_analytics_cache()
         return AnalyticsTrackResponse(recorded=True, visitor_id=visitor_id)
 
     # Page view handling with duplicate / rapid-repeat guard
@@ -244,7 +268,29 @@ def track_visit(
         now=now,
     )
     db.commit()
+    if is_new_visitor:
+        invalidate_public_analytics_cache()
     return AnalyticsTrackResponse(recorded=True, visitor_id=visitor_id)
+
+
+def get_public_visitor_summary(db: Session) -> AnalyticsPublicSummaryResponse:
+    """Returns estimated cumulative unique visitors without exposing visitor IDs or personal info."""
+    cache_key = _summary_cache_key(db)
+    now = time.monotonic()
+    with _summary_cache_lock:
+        cached = _summary_cache.get(cache_key)
+        if cached is not None and now < cached[1]:
+            return AnalyticsPublicSummaryResponse(unique_visitors=cached[0])
+        start_generation = _summary_cache_generation
+
+    unique_visitors = int(
+        db.execute(select(func.count(AnalyticsVisitor.visitor_id))).scalar_one() or 0
+    )
+    expires_at = time.monotonic() + PUBLIC_SUMMARY_CACHE_TTL_SECONDS
+    with _summary_cache_lock:
+        if _summary_cache_generation == start_generation:
+            _summary_cache[cache_key] = (unique_visitors, expires_at)
+    return AnalyticsPublicSummaryResponse(unique_visitors=unique_visitors)
 
 
 def _parse_iso_date(raw: str, field_name: str) -> date:

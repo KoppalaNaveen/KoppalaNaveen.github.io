@@ -9,6 +9,7 @@ from app.models.auth import AdminSession, AdminUser
 from app.schemas.analytics import (
     AnalyticsDailyResponse,
     AnalyticsOverviewResponse,
+    AnalyticsPublicSummaryResponse,
     AnalyticsTrackRequest,
     AnalyticsTrackResponse,
 )
@@ -41,6 +42,24 @@ def track_public_visit(
             payload,
             user_agent=request.headers.get("user-agent"),
         )
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Visitor analytics unavailable.",
+        ) from exc
+
+
+@router.get("/api/analytics/public-summary", response_model=AnalyticsPublicSummaryResponse)
+def get_public_analytics_summary(
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AnalyticsPublicSummaryResponse:
+    response.headers["Cache-Control"] = "public, max-age=15, must-revalidate"
+    try:
+        return analytics_service.get_public_visitor_summary(db)
     except HTTPException:
         raise
     except SQLAlchemyError as exc:
