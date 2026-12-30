@@ -808,4 +808,209 @@ test('Early preload failure caps total attempts at 3 with 900ms/2000ms delays an
   assert.equal(errFetches, 0, '404 from early preload must not retry');
 });
 
+test('Public bundle is cached in localStorage for cold-start resilience and background recovery updates the DOM', async () => {
+  const baseUrl = 'https://koppala-naveen-portfolio-api.onrender.com';
+  const storageMap = new Map();
+  const makeStorage = () => ({
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k)
+  });
+
+  const cachedPhoto = 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/cached-display.webp';
+  const freshPhoto = 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/fresh-display.webp';
+  const makeBundle = (photoUrl, id) => ({
+    projects: [],
+    learningEntries: [],
+    sections: [],
+    sectionEntries: [],
+    settings: { id: 'portfolio', profilePhotoAssetId: id, socialLinks: { github: 'https://github.com/KoppalaNaveen', linkedin: '' } },
+    resume: null,
+    profilePhotoId: id,
+    contactPhotoId: null,
+    assets: {
+      [id]: { id, ownerId: 'profile', role: 'profile-photo', name: 'p.jpg', type: 'image/webp', size: 100, url: photoUrl.replace('-display.webp', '.jpg'), optimizedUrl: photoUrl }
+    }
+  });
+
+  // 1. Successful public fetch caches the bundle; admin mode ignores cached public bundle
+  const cacheEnv = createDomEnv('https://koppalanaveen.github.io/');
+  cacheEnv.win.localStorage = makeStorage();
+  cacheEnv.win.PortfolioConfig = { isCentralizedEnabled: () => true, getApiBaseUrl: () => baseUrl };
+  let token = '';
+  cacheEnv.win.PortfolioAuthSession = { getAccessToken: () => token };
+  cacheEnv.win.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => makeBundle(cachedPhoto, 'p-cached')
+  });
+  vm.runInNewContext(loadScript('portfolio-store.js'), cacheEnv.win);
+  await cacheEnv.win.PortfolioStore.initialize([]);
+  assert.equal(cacheEnv.win.PortfolioStore.readCachedPublicBundle().profilePhotoId, 'p-cached');
+  token = 'admin-jwt';
+  assert.equal(cacheEnv.win.PortfolioStore.readCachedPublicBundle(), null, 'Admin mode must never read cached public bundle');
+
+  // 2. On cold-start 503 failure, cached bundle renders immediately, then background recovery updates to fresh photo
+  const pubEnv = createDomEnv('https://koppalanaveen.github.io/');
+  const origCreateElement = pubEnv.doc.createElement.bind(pubEnv.doc);
+  pubEnv.doc.createElement = (tag) => {
+    const node = origCreateElement(tag);
+    node.cloneNode = () => pubEnv.doc.createElement(tag);
+    return node;
+  };
+  pubEnv.doc.createElementNS = (_ns, tag) => pubEnv.doc.createElement(tag);
+  pubEnv.win.localStorage = makeStorage();
+  pubEnv.win.PortfolioConfig = { isCentralizedEnabled: () => true, getApiBaseUrl: () => baseUrl };
+  pubEnv.win.PortfolioAuthSession = { getAccessToken: () => '' };
+  pubEnv.win.PortfolioDefaultSettings = { experience: [], education: [], services: [], skills: [] };
+  pubEnv.win.PortfolioSeedProjects = [];
+  pubEnv.win.fetch = async () => ({ ok: false, status: 503, json: async () => ({ detail: 'Waking up' }) });
+
+  const scheduledTimers = [];
+  pubEnv.win.setTimeout = (fn, ms) => {
+    const id = scheduledTimers.length + 1;
+    scheduledTimers.push({ id, fn, ms, cleared: false });
+    return id;
+  };
+  pubEnv.win.clearTimeout = (id) => {
+    const found = scheduledTimers.find((t) => t.id === id);
+    if (found) found.cleared = true;
+  };
+  pubEnv.win.Image = class { set src(_v) {} };
+
+  vm.runInNewContext(loadScript('portfolio-store.js'), pubEnv.win);
+  const origStore = pubEnv.win.PortfolioStore;
+  let initializeAttempts = 0;
+  let returnFresh = false;
+  pubEnv.win.PortfolioStore = {
+    ...origStore,
+    async initialize() {
+      initializeAttempts += 1;
+      if (!returnFresh) {
+        const err = new Error('Waking up');
+        err.status = 503;
+        throw err;
+      }
+    },
+    async listProjects() { return []; },
+    async listLearning() { return []; },
+    async listSections() { return []; },
+    async listSectionEntries() { return []; },
+    async getPortfolioSettings() { return makeBundle(freshPhoto, 'p-fresh').settings; },
+    async getProfilePhoto() { return makeBundle(freshPhoto, 'p-fresh').assets['p-fresh']; },
+    async getContactPhoto() { return null; },
+    async getResume() { return { metadata: null, asset: null }; }
+  };
+
+  vm.runInNewContext(loadScript('portfolio-public.js'), pubEnv.win);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  const heroPhoto = pubEnv.doc.getElementById('profilePhoto');
+  assert.equal(heroPhoto.src, cachedPhoto, 'Cached profile photo must render immediately during backend 503 cold start');
+  assert.equal(pubEnv.doc.getElementById('profileLinksNote').hidden, true, 'Cached social links must hide fallback note');
+  const recoveryTimer = scheduledTimers.find((t) => !t.cleared && t.ms === 5000);
+  assert.ok(recoveryTimer, 'Must schedule 5000ms background recovery retry after retryable cold-start failure');
+
+  returnFresh = true;
+  await recoveryTimer.fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(initializeAttempts, 2);
+  assert.equal(heroPhoto.src, freshPhoto, 'Background recovery must update profile photo once API wakes up');
+});
+
+test('Profile photo retries without crossOrigin on CORS error before falling back to original JPG', async () => {
+  const webpUrl = 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/p1-display.webp';
+  const jpgUrl = 'https://grrqkqdsrgzentgwocym.supabase.co/storage/v1/object/public/portfolio-media/profile-photo/p1-image.jpg';
+  const env = createDomEnv('https://koppalanaveen.github.io/');
+  const heroPhoto = env.doc.getElementById('profilePhoto');
+  const heroPlaceholder = env.doc.getElementById('profilePlaceholder');
+  const footerPhoto = env.doc.getElementById('footerProfilePhoto');
+  const footerFallback = env.doc.getElementById('footerBrandFallback');
+  const attempts = [];
+  const footerAttempts = [];
+
+  const origHeroRemoveAttr = heroPhoto.removeAttribute.bind(heroPhoto);
+  heroPhoto.removeAttribute = (name) => {
+    origHeroRemoveAttr(name);
+    if (name === 'crossorigin') heroPhoto.crossOrigin = null;
+  };
+  const origFooterRemoveAttr = footerPhoto.removeAttribute.bind(footerPhoto);
+  footerPhoto.removeAttribute = (name) => {
+    origFooterRemoveAttr(name);
+    if (name === 'crossorigin') footerPhoto.crossOrigin = null;
+  };
+  const origSetAttr = heroPhoto.setAttribute.bind(heroPhoto);
+  heroPhoto.setAttribute = (name, val) => {
+    origSetAttr(name, val);
+    if (name === 'src' && val) attempts.push({ src: val, crossOrigin: heroPhoto.crossOrigin || null });
+  };
+  Object.defineProperty(heroPhoto, 'src', {
+    get() { return heroPhoto._src || ''; },
+    set(val) {
+      heroPhoto._src = val;
+      if (val) attempts.push({ src: val, crossOrigin: heroPhoto.crossOrigin || null });
+    }
+  });
+  Object.defineProperty(footerPhoto, 'src', {
+    get() { return footerPhoto._src || ''; },
+    set(val) {
+      footerPhoto._src = val;
+      if (val) footerAttempts.push({ src: val, crossOrigin: footerPhoto.crossOrigin || null });
+    }
+  });
+
+  env.win.PortfolioConfig = { isCentralizedEnabled: () => false, getApiBaseUrl: () => '' };
+  env.win.PortfolioDefaultSettings = { experience: [], education: [], services: [], skills: [] };
+  env.win.PortfolioSeedProjects = [];
+  env.win.Image = class { set src(_v) {} };
+  env.win.PortfolioStore = {
+    initialize: async () => {},
+    listProjects: async () => [],
+    listLearning: async () => [],
+    listSections: async () => [],
+    listSectionEntries: async () => [],
+    getPortfolioSettings: async () => ({ id: 'portfolio' }),
+    getProfilePhoto: async () => ({
+      id: 'p1', ownerId: 'profile', role: 'profile-photo', name: 'p.jpg', type: 'image/jpeg', size: 100, url: jpgUrl, optimizedUrl: webpUrl
+    }),
+    getContactPhoto: async () => null,
+    getResume: async () => ({ metadata: null, asset: null }),
+    resolveAssetVariants: (asset) => ({ preferredUrl: asset.optimizedUrl, originalUrl: asset.url, fallbackUrl: asset.url }),
+    resolveAssetUrl: (asset, opts) => (opts && opts.preferOptimized ? asset.optimizedUrl : asset.url),
+    revokeAssetUrl() {}
+  };
+
+  vm.runInNewContext(loadScript('portfolio-public.js'), env.win);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.deepEqual(attempts[0], { src: webpUrl, crossOrigin: 'anonymous' });
+
+  // Footer photo retries without crossOrigin on its own CORS error while hero is still in CORS mode
+  assert.equal(footerAttempts[0].crossOrigin, 'anonymous');
+  await footerPhoto.dispatchEvent({ type: 'error' });
+  assert.equal(footerAttempts[footerAttempts.length - 1].crossOrigin, null);
+  assert.equal(footerFallback.hidden, true);
+  // A second error on footer photo falls back cleanly to KN badge
+  await footerPhoto.dispatchEvent({ type: 'error' });
+  assert.equal(footerPhoto.hidden, true);
+  assert.equal(footerFallback.hidden, false);
+
+  // First error (WebP failed): fall back to original JPG (with CORS first)
+  await heroPhoto.dispatchEvent({ type: 'error' });
+  assert.deepEqual(attempts[1], { src: jpgUrl, crossOrigin: 'anonymous' });
+
+  // Second error (CORS blocked on JPG): retry original JPG WITHOUT crossOrigin
+  await heroPhoto.dispatchEvent({ type: 'error' });
+  assert.deepEqual(attempts[2], { src: jpgUrl, crossOrigin: null });
+
+  // Success reveals hero photo and hides KN placeholder
+  await heroPhoto.dispatchEvent({ type: 'load' });
+  assert.equal(heroPhoto.hidden, false);
+  assert.equal(heroPlaceholder.hidden, true);
+  assert.equal(heroPhoto.classList.contains('is-image-loading'), false);
+});
+
+
 

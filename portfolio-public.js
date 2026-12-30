@@ -18,8 +18,15 @@
   let currentDynamicSections = [];
   let profileImageUrl = '';
   let profileFallbackUrl = '';
+  let profileTriedWithoutCors = false;
+  let profileCurrentUsesCors = false;
+  let footerTriedWithoutCors = false;
   let contactImageUrl = '';
   let contactFallbackUrl = '';
+  let publicRecoveryTimer = null;
+  let publicRecoveryAttempt = 0;
+  let renderedFromCachedBundle = false;
+  const PUBLIC_RECOVERY_DELAYS_MS = [5000, 10000, 15000, 20000];
   let publicResumeUrl = '';
   let lastFaviconCacheKey = '';
   let faviconRenderToken = 0;
@@ -2179,7 +2186,7 @@
     }
   }
 
-  function syncProfilePreloadHint(url) {
+  function syncProfilePreloadHint(url, { disableCors = false } = {}) {
     const head = document.head;
     if (!head) return;
     const existing = head.querySelector('link[data-dynamic-profile-preload="true"]');
@@ -2187,9 +2194,10 @@
       if (existing) existing.remove();
       return;
     }
-    const wantsCors = isCorsCacheShareableUrl(url);
+    const wantsCors = !disableCors && isCorsCacheShareableUrl(url);
     if (existing && existing.getAttribute('href') === url) {
       if (wantsCors) existing.crossOrigin = 'anonymous';
+      else existing.removeAttribute('crossorigin');
       return;
     }
     if (existing) existing.remove();
@@ -2216,10 +2224,22 @@
     }
   }
 
-  function setProfileImage(url) {
-    if (profileImageUrl && profileImageUrl.startsWith('blob:')) URL.revokeObjectURL(profileImageUrl);
-    profileImageUrl = typeof url === 'string' && /^(blob:|https?:)/i.test(url) ? url : '';
+  function setProfileImage(url, { disableCors = false, forceReload = false } = {}) {
+    const nextUrl = typeof url === 'string' && /^(blob:|https?:)/i.test(url) ? url : '';
+    const sameLoadedUrl = Boolean(
+      !forceReload &&
+      nextUrl &&
+      profileImageUrl === nextUrl &&
+      (profilePhoto.currentSrc === nextUrl || profilePhoto.src === nextUrl) &&
+      profilePhoto.complete &&
+      profilePhoto.naturalWidth > 0
+    );
+    if (profileImageUrl && profileImageUrl !== nextUrl && profileImageUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(profileImageUrl);
+    }
+    profileImageUrl = nextUrl;
     if (!profileImageUrl) {
+      profileCurrentUsesCors = false;
       syncProfilePreloadHint('');
       if (profilePhoto.classList) profilePhoto.classList.remove('is-image-loading');
       profilePhoto.hidden = true;
@@ -2229,22 +2249,33 @@
       if (footerProfilePhoto) {
         footerProfilePhoto.hidden = true;
         footerProfilePhoto.removeAttribute('src');
+        footerProfilePhoto.removeAttribute('crossorigin');
       }
       if (footerBrandFallback) footerBrandFallback.hidden = false;
       return;
     }
-    syncProfilePreloadHint(profileImageUrl);
-    if (isCorsCacheShareableUrl(profileImageUrl)) {
+    if (sameLoadedUrl) {
+      finishHeroProfileReveal();
+      return;
+    }
+    const wantsCors = !disableCors && isCorsCacheShareableUrl(profileImageUrl);
+    profileCurrentUsesCors = wantsCors;
+    footerTriedWithoutCors = !wantsCors;
+    syncProfilePreloadHint(profileImageUrl, { disableCors: !wantsCors });
+    if (wantsCors) {
       profilePhoto.crossOrigin = 'anonymous';
     } else {
       profilePhoto.removeAttribute('crossorigin');
+    }
+    if (forceReload) {
+      profilePhoto.removeAttribute('src');
     }
     profilePhoto.decoding = 'async';
     profilePhoto.fetchPriority = 'high';
     if (profilePhoto.classList) profilePhoto.classList.add('is-image-loading');
     profilePhoto.src = profileImageUrl;
     profilePhoto.hidden = false;
-    if (profilePhoto.complete && profilePhoto.naturalWidth > 0) {
+    if (!forceReload && profilePhoto.complete && profilePhoto.naturalWidth > 0) {
       finishHeroProfileReveal();
     } else {
       profilePlaceholder.hidden = false;
@@ -2252,10 +2283,13 @@
     if (footerProfilePhoto) {
       footerProfilePhoto.loading = 'lazy';
       footerProfilePhoto.decoding = 'async';
-      if (isCorsCacheShareableUrl(profileImageUrl)) {
+      if (wantsCors) {
         footerProfilePhoto.crossOrigin = 'anonymous';
       } else {
         footerProfilePhoto.removeAttribute('crossorigin');
+      }
+      if (forceReload) {
+        footerProfilePhoto.removeAttribute('src');
       }
       footerProfilePhoto.src = profileImageUrl;
       footerProfilePhoto.hidden = false;
@@ -2266,6 +2300,7 @@
   function applyProfilePhotoAsset(profileAsset) {
     const { preferredUrl, fallbackUrl } = resolveAssetUrls(profileAsset);
     profileFallbackUrl = fallbackUrl;
+    profileTriedWithoutCors = false;
     setProfileImage(preferredUrl);
     updateFaviconFromAsset(profileAsset);
   }
@@ -2881,8 +2916,92 @@
     applyBuiltInSectionVisibility(hiddenBuiltInSections);
   }
 
-  async function loadLocalPortfolio() {
+  function extractBundleViewData(bundle) {
+    if (!bundle || typeof bundle !== 'object') return null;
+    const assets = bundle.assets || {};
+    const settings = bundle.settings || {
+      id: 'portfolio',
+      ...(window.PortfolioDefaultSettings || {})
+    };
+    const profileId = bundle.profilePhotoId || settings.profilePhotoAssetId;
+    const contactId = bundle.contactPhotoId || settings.contactPhotoAssetId;
+    const resumeMeta = bundle.resume || null;
+    return {
+      projects: Array.isArray(bundle.projects) ? bundle.projects : [],
+      entries: Array.isArray(bundle.learningEntries) ? bundle.learningEntries : [],
+      sections: Array.isArray(bundle.sections) ? bundle.sections : [],
+      sectionEntries: Array.isArray(bundle.sectionEntries) ? bundle.sectionEntries : [],
+      settings,
+      profileAsset: profileId && assets[profileId] ? assets[profileId] : null,
+      contactAsset: contactId && assets[contactId] ? assets[contactId] : null,
+      resume: {
+        metadata: resumeMeta,
+        asset: resumeMeta && resumeMeta.assetId && assets[resumeMeta.assetId] ? assets[resumeMeta.assetId] : null
+      }
+    };
+  }
+
+  async function renderPortfolioData(data, fallbackProjects) {
+    deferSectionReflow = true;
+    try {
+      setProjects(data.projects.length ? data.projects : fallbackProjects);
+      setLearningEntries(data.entries);
+      await renderDynamicSections(data.sections, data.sectionEntries);
+      applySettings(data.settings);
+      await renderResume(data.resume);
+      applyProfilePhotoAsset(data.profileAsset);
+      applyContactPhotoAsset(data.contactAsset);
+    } finally {
+      deferSectionReflow = false;
+    }
+    renumberSections();
+  }
+
+  function cancelPublicRecoveryRetry() {
+    if (publicRecoveryTimer !== null) {
+      clearTimeout(publicRecoveryTimer);
+      publicRecoveryTimer = null;
+    }
+  }
+
+  function schedulePublicRecoveryRetry(error) {
+    if (!window.PortfolioConfig || !window.PortfolioConfig.isCentralizedEnabled()) return;
+    if (publicRecoveryAttempt >= PUBLIC_RECOVERY_DELAYS_MS.length) return;
+    const isRetryable = window.PortfolioStore && typeof window.PortfolioStore.isRetryablePublicBundleError === 'function'
+      ? window.PortfolioStore.isRetryablePublicBundleError(error)
+      : true;
+    if (!isRetryable) return;
+    cancelPublicRecoveryRetry();
+    const delayMs = PUBLIC_RECOVERY_DELAYS_MS[publicRecoveryAttempt];
+    publicRecoveryAttempt += 1;
+    publicRecoveryTimer = setTimeout(async () => {
+      publicRecoveryTimer = null;
+      if (window.PortfolioStore && typeof window.PortfolioStore.invalidateRemoteCache === 'function') {
+        window.PortfolioStore.invalidateRemoteCache();
+      }
+      await loadLocalPortfolio({ isBackgroundRetry: true });
+    }, delayMs);
+    if (publicRecoveryTimer && typeof publicRecoveryTimer.unref === 'function') {
+      publicRecoveryTimer.unref();
+    }
+  }
+
+  async function loadLocalPortfolio({ isBackgroundRetry = false } = {}) {
     const fallbackProjects = (window.PortfolioSeedProjects || []).filter((project) => project.published === true);
+    const centralizedEnabled = Boolean(window.PortfolioConfig && window.PortfolioConfig.isCentralizedEnabled());
+    if (!isBackgroundRetry && centralizedEnabled && window.PortfolioStore &&
+        typeof window.PortfolioStore.readCachedPublicBundle === 'function') {
+      const cachedBundle = window.PortfolioStore.readCachedPublicBundle();
+      const cachedData = extractBundleViewData(cachedBundle);
+      if (cachedData) {
+        try {
+          await renderPortfolioData(cachedData, fallbackProjects);
+          renderedFromCachedBundle = true;
+        } catch (cacheRenderError) {
+          console.error('Cached portfolio data could not be rendered.', cacheRenderError);
+        }
+      }
+    }
     try {
       if (!window.PortfolioStore) throw new Error('IndexedDB portfolio storage module is unavailable.');
       await window.PortfolioStore.initialize(window.PortfolioSeedProjects || []);
@@ -2896,37 +3015,38 @@
         window.PortfolioStore.getContactPhoto(),
         window.PortfolioStore.getResume()
       ]);
-      deferSectionReflow = true;
-      try {
-        setProjects(projects.length ? projects : fallbackProjects);
-        setLearningEntries(entries);
-        await renderDynamicSections(sections, sectionEntries);
-        applySettings(settings);
-        await renderResume(resume);
-        applyProfilePhotoAsset(profileAsset);
-        applyContactPhotoAsset(contactAsset);
-      } finally {
-        deferSectionReflow = false;
-      }
-      renumberSections();
+      cancelPublicRecoveryRetry();
+      publicRecoveryAttempt = 0;
+      renderedFromCachedBundle = false;
+      await renderPortfolioData(
+        { projects, entries, sections, sectionEntries, settings, profileAsset, contactAsset, resume },
+        fallbackProjects
+      );
     } catch (error) {
       console.error('Local portfolio data could not be loaded; showing the checked-in defaults.', error);
-      deferSectionReflow = true;
-      try {
-        setProjects(fallbackProjects);
-        setLearningEntries([]);
-        await renderDynamicSections([], []);
-        applySettings(window.PortfolioDefaultSettings || {});
-        await renderResume(null);
-        setProfileImage('');
-        updateFaviconFromAsset(null);
-        setContactImage('');
-      } finally {
-        deferSectionReflow = false;
+      if (!renderedFromCachedBundle) {
+        deferSectionReflow = true;
+        try {
+          setProjects(fallbackProjects);
+          setLearningEntries([]);
+          await renderDynamicSections([], []);
+          applySettings(window.PortfolioDefaultSettings || {});
+          await renderResume(null);
+          setProfileImage('');
+          updateFaviconFromAsset(null);
+          setContactImage('');
+        } finally {
+          deferSectionReflow = false;
+        }
+        renumberSections();
+        projectStatus.textContent = centralizedEnabled
+          ? 'Portfolio server is waking up; showing default preview while reconnecting.'
+          : 'Showing the default portfolio because local storage is unavailable.';
+        projectStatus.hidden = false;
       }
-      renumberSections();
-      projectStatus.textContent = 'Showing the default portfolio because local storage is unavailable.';
-      projectStatus.hidden = false;
+      if (centralizedEnabled) {
+        schedulePublicRecoveryRetry(error);
+      }
     }
   }
 
@@ -2935,11 +3055,19 @@
     if (profileFallbackUrl && profileImageUrl !== profileFallbackUrl) {
       const nextFallback = profileFallbackUrl;
       profileFallbackUrl = '';
+      profileTriedWithoutCors = false;
       setProfileImage(nextFallback);
       return;
     }
+    if (profileCurrentUsesCors && !profileTriedWithoutCors) {
+      profileTriedWithoutCors = true;
+      setProfileImage(profileImageUrl, { disableCors: true, forceReload: true });
+      return;
+    }
     profileFallbackUrl = '';
-    if (profileImageUrl) URL.revokeObjectURL(profileImageUrl);
+    profileTriedWithoutCors = false;
+    profileCurrentUsesCors = false;
+    if (profileImageUrl && profileImageUrl.startsWith('blob:')) URL.revokeObjectURL(profileImageUrl);
     profileImageUrl = '';
     if (profilePhoto.classList) profilePhoto.classList.remove('is-image-loading');
     profilePhoto.hidden = true;
@@ -2949,11 +3077,28 @@
     if (footerProfilePhoto) {
       footerProfilePhoto.hidden = true;
       footerProfilePhoto.removeAttribute('src');
+      footerProfilePhoto.removeAttribute('crossorigin');
     }
     if (footerBrandFallback) footerBrandFallback.hidden = false;
     updateFaviconFromAsset(null);
     projectStatus.textContent = 'The published profile photo could not be displayed.';
     projectStatus.hidden = false;
+  }
+
+  function handleFooterProfilePhotoError() {
+    if (!footerProfilePhoto) return;
+    const currentSrc = footerProfilePhoto.getAttribute('src') || footerProfilePhoto.src || '';
+    if (currentSrc && footerProfilePhoto.crossOrigin === 'anonymous' && !footerTriedWithoutCors) {
+      footerTriedWithoutCors = true;
+      footerProfilePhoto.removeAttribute('crossorigin');
+      footerProfilePhoto.removeAttribute('src');
+      footerProfilePhoto.src = currentSrc;
+      return;
+    }
+    footerProfilePhoto.hidden = true;
+    footerProfilePhoto.removeAttribute('src');
+    footerProfilePhoto.removeAttribute('crossorigin');
+    if (footerBrandFallback) footerBrandFallback.hidden = false;
   }
 
   function handleContactPhotoError() {
@@ -2965,7 +3110,7 @@
       return;
     }
     contactFallbackUrl = '';
-    if (contactImageUrl) URL.revokeObjectURL(contactImageUrl);
+    if (contactImageUrl && contactImageUrl.startsWith('blob:')) URL.revokeObjectURL(contactImageUrl);
     contactImageUrl = '';
     if (contactProfilePhoto) {
       contactProfilePhoto.hidden = true;
@@ -2978,9 +3123,11 @@
 
   profilePhoto.addEventListener('load', finishHeroProfileReveal);
   profilePhoto.addEventListener('error', handleProfilePhotoError);
+  if (footerProfilePhoto) footerProfilePhoto.addEventListener('error', handleFooterProfilePhotoError);
   if (contactProfilePhoto) contactProfilePhoto.addEventListener('error', handleContactPhotoError);
 
   window.addEventListener('pagehide', () => {
+    cancelPublicRecoveryRetry();
     closeDetailsModal();
     stopVisitorCounterPolling();
     if (profileImageUrl) URL.revokeObjectURL(profileImageUrl);
@@ -2995,6 +3142,7 @@
   const ANALYTICS_SESSION_KEY = 'kn_portfolio_visit_id';
   const VISITOR_COUNT_REFRESH_MS = 45000;
   let visitorCountInFlight = null;
+  let visitorCountForceQueued = false;
   let visitorCountIntervalId = null;
   let visitorCountLastFetchedAt = 0;
 
@@ -3076,10 +3224,21 @@
     countText.textContent = 'Visitors —';
   }
 
-  async function refreshPublicVisitorCounter() {
+  async function refreshPublicVisitorCounter(options = {}) {
+    const force = Boolean(options && options.force);
     const countText = document.getElementById('footerVisitorCountText');
     if (!countText) return;
-    if (visitorCountInFlight) return visitorCountInFlight;
+    if (visitorCountInFlight) {
+      if (force) {
+        visitorCountForceQueued = true;
+        await visitorCountInFlight.catch(() => {});
+        if (visitorCountForceQueued) {
+          visitorCountForceQueued = false;
+          return refreshPublicVisitorCounter({ force: false });
+        }
+      }
+      return visitorCountInFlight;
+    }
 
     const apiBase = window.PortfolioConfig && typeof window.PortfolioConfig.getApiBaseUrl === 'function'
       ? window.PortfolioConfig.getApiBaseUrl()
@@ -3172,7 +3331,7 @@
           writeFirstPartyCookie(VISITOR_COOKIE_NAME, body.visitor_id, 31536000);
         }
         if (payload && payload.event_type === 'page_view') {
-          await refreshPublicVisitorCounter();
+          await refreshPublicVisitorCounter({ force: true });
         }
       }
     } catch {
@@ -3242,8 +3401,9 @@
         event_type: 'page_view',
         path: cleanPath,
         source: 'public'
+      }).finally(() => {
+        startSectionAnalyticsObserver(visitorId, cleanPath);
       });
-      startSectionAnalyticsObserver(visitorId, cleanPath);
     };
 
     if (typeof window.requestIdleCallback === 'function') {

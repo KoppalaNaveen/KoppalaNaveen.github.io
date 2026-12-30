@@ -758,6 +758,80 @@ test('Footer live visitor counter formats counts, refreshes after tracking, paus
   assert.equal(trackCount, 1);
 });
 
+test('Footer counter refreshes immediately after page_view even when pre-track summary is still in flight', async () => {
+  const { win, doc } = createPublicDom('https://koppalanaveen.github.io/');
+  const countEl = doc.getElementById('footerVisitorCountText');
+  countEl.textContent = 'Visitors —';
+  doc.hidden = false;
+  doc.visibilityState = 'visible';
+
+  win.PortfolioConfig = { isCentralizedEnabled: () => false, getApiBaseUrl: () => 'http://127.0.0.1:8000' };
+  win.PortfolioDefaultSettings = { experience: [], education: [], services: [], skills: [] };
+  win.PortfolioSeedProjects = [];
+
+  let releasePreTrackSummary;
+  const preTrackGate = new Promise((resolve) => {
+    releasePreTrackSummary = resolve;
+  });
+
+  let summaryCalls = 0;
+  let pageViewCalls = 0;
+  let currentBackendCount = 2;
+
+  win.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.includes('/api/analytics/public-summary')) {
+      summaryCalls += 1;
+      if (summaryCalls === 1) {
+        await preTrackGate;
+        return { ok: true, status: 200, json: async () => ({ unique_visitors: 2 }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ unique_visitors: currentBackendCount }) };
+    }
+    if (target.includes('/api/analytics/track')) {
+      const payload = JSON.parse(init.body || '{}');
+      if (payload.event_type === 'page_view') {
+        pageViewCalls += 1;
+        currentBackendCount = 3;
+      }
+      return { ok: true, status: 200, json: async () => ({ recorded: true, visitor_id: 'vid_race_test_123456' }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  vm.runInContext(loadScript('portfolio-public.js'), vm.createContext({
+    window: win,
+    document: doc,
+    navigator: win.navigator,
+    PortfolioDefaultSettings: win.PortfolioDefaultSettings,
+    PortfolioSeedProjects: [],
+    PortfolioConfig: win.PortfolioConfig,
+    fetch: win.fetch,
+    Headers: globalThis.Headers,
+    URL,
+    Blob,
+    console,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    IntersectionObserver: undefined,
+    BroadcastChannel: undefined,
+    Event: class { constructor(t) { this.type = t; } },
+    CustomEvent: class { constructor(t, i = {}) { this.type = t; this.detail = i.detail; } }
+  }));
+
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(pageViewCalls, 1);
+  assert.equal(summaryCalls, 1);
+
+  // Release slow initial pre-track summary (which returns 2); forced post-track summary must immediately update to 3
+  releasePreTrackSummary();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(pageViewCalls, 1, 'Must never create duplicate page_view calls to refresh the counter');
+  assert.equal(summaryCalls, 2, 'Must follow slow pre-track summary with forced post-track summary');
+  assert.equal(countEl.textContent, '3 Visitors');
+});
+
 test('Admin Analytics panel loads aggregated metrics, supports date filters, and shows clean empty state', async () => {
   const docMap = new Map();
   const root = createMockElement('html');

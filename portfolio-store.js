@@ -1214,6 +1214,50 @@
     return response.json();
   }
 
+  const PUBLIC_BUNDLE_CACHE_STORAGE_KEY = 'portfolio-public-bundle-cache-v1';
+
+  function readCachedPublicBundle() {
+    try {
+      if (!global.localStorage || !global.PortfolioConfig || !global.PortfolioConfig.isCentralizedEnabled()) {
+        return null;
+      }
+      if (global.PortfolioAuthSession && global.PortfolioAuthSession.getAccessToken()) {
+        return null;
+      }
+      const raw = global.localStorage.getItem(PUBLIC_BUNDLE_CACHE_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.bundle || typeof parsed.bundle !== 'object') {
+        return null;
+      }
+      if (parsed.apiBaseUrl !== global.PortfolioConfig.getApiBaseUrl()) {
+        return null;
+      }
+      return parsed.bundle;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCachedPublicBundle(bundle) {
+    try {
+      if (!global.localStorage || !global.PortfolioConfig || !global.PortfolioConfig.isCentralizedEnabled()) {
+        return;
+      }
+      if (!bundle || typeof bundle !== 'object') return;
+      if (global.PortfolioAuthSession && global.PortfolioAuthSession.getAccessToken()) {
+        return;
+      }
+      global.localStorage.setItem(PUBLIC_BUNDLE_CACHE_STORAGE_KEY, JSON.stringify({
+        apiBaseUrl: global.PortfolioConfig.getApiBaseUrl(),
+        savedAt: new Date().toISOString(),
+        bundle
+      }));
+    } catch {
+      // Ignore storage quota or privacy-mode errors
+    }
+  }
+
   function isRetryablePublicBundleError(error) {
     if (!error) return false;
     if (typeof error.status === 'number') {
@@ -1284,6 +1328,7 @@
       : () => fetchPublicBundleWithEarlyPreloadAndRetry();
     remoteBundlePromise = loader().then((bundle) => {
       remoteBundleCache = bundle;
+      if (desiredMode === 'public') writeCachedPublicBundle(bundle);
       return bundle;
     }).finally(() => {
       remoteBundlePromise = null;
@@ -1860,6 +1905,8 @@
     partitionCustomSections,
     computeMovedOrder,
     invalidateRemoteCache,
+    readCachedPublicBundle,
+    isRetryablePublicBundleError,
     exportLocalIndexedDbSnapshot,
     migrateBackupToBackend,
     getAnalyticsOverview,
