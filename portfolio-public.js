@@ -2763,7 +2763,10 @@
     const footerBackToTop = document.getElementById('footerBackToTop');
     if (footerBackToTop) setLinkLabel(footerBackToTop, settings.footerBackToTopLabel || defaults.footerBackToTopLabel || '');
     renderFooterNavigation(settings.footerLinks || defaults.footerLinks, hiddenBuiltInSections);
-    document.title = `${name} | Software Developer`;
+    const seoTitle = typeof settings.seoTitle === 'string' && settings.seoTitle.trim()
+      ? settings.seoTitle.trim().slice(0, 120)
+      : `${name} | Software Developer`;
+    document.title = seoTitle;
     const description = settings.metaDescription || `${name} is a software developer focused on Flutter applications, Python, backend development, and practical software projects.`;
     document.getElementById('metaDescription').content = description.slice(0, 300);
     profilePhoto.alt = `Profile photo of ${name}`;

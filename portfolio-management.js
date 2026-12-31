@@ -1814,6 +1814,7 @@
     form.elements.heroContactHref.value = profileSettings.heroContactHref || '#contact';
     form.elements.heroResumeLabel.value = profileSettings.heroResumeLabel || '';
     form.elements.profileCaption.value = profileSettings.profileCaption || '';
+    if (form.elements.seoTitle) form.elements.seoTitle.value = profileSettings.seoTitle || '';
     form.elements.metaDescription.value = profileSettings.metaDescription || '';
     form.elements.aboutHeadingPrimary.value = profileSettings.aboutHeadingPrimary || '';
     form.elements.aboutHeadingAccent.value = profileSettings.aboutHeadingAccent || '';
@@ -1882,6 +1883,7 @@
           heroContactHref,
           heroResumeLabel: String(values.get('heroResumeLabel') || '').trim(),
           profileCaption: String(values.get('profileCaption') || '').trim(),
+          seoTitle: String(values.get('seoTitle') || '').trim(),
           metaDescription: String(values.get('metaDescription') || '').trim(),
           aboutHeadingPrimary: String(values.get('aboutHeadingPrimary') || '').trim(),
           aboutHeadingAccent: String(values.get('aboutHeadingAccent') || '').trim(),

@@ -322,7 +322,7 @@
     });
     managerLoad = new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'portfolio-management.js?v=centralized-1';
+      script.src = 'portfolio-management.js?v=seo-title-1';
       script.onload = () => {
         const sectionsScript = document.createElement('script');
         sectionsScript.src = 'portfolio-sections-admin.js?v=centralized-1';
