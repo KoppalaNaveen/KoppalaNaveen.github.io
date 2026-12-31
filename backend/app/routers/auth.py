@@ -6,11 +6,15 @@ from app.database import get_db
 from app.models.auth import AdminSession, AdminUser
 from app.schemas.auth import (
     AdminUserOut,
+    ChangePasswordRequest,
+    ChangePasswordResponse,
     ForgotPasswordRequest,
     LoginRequest,
     MessageResponse,
     RefreshRequest,
     ResetPasswordRequest,
+    SessionTimeoutUpdateRequest,
+    SessionTimeoutUpdateResponse,
     TokenResponse,
     VerifyOtpRequest,
     VerifyOtpResponse,
@@ -47,6 +51,7 @@ def login(
         settings,
         email=payload.email,
         password=payload.password,
+        session_timeout_minutes=payload.session_timeout_minutes,
         user_agent=request.headers.get("user-agent"),
         ip_address=client_ip,
     )
@@ -83,8 +88,58 @@ def logout(
 def get_me(
     admin_ctx: tuple[AdminUser, AdminSession] = Depends(get_current_admin),
 ) -> AdminUserOut:
-    user, _ = admin_ctx
-    return AdminUserOut(id=user.id, email=user.email, role=user.role)
+    user, session = admin_ctx
+    expires_at = session.expires_at
+    if expires_at.tzinfo is None:
+        expires_at_iso = expires_at.isoformat() + "Z"
+    else:
+        expires_at_iso = expires_at.isoformat()
+    return AdminUserOut(
+        id=user.id,
+        email=user.email,
+        role=user.role,
+        session_expires_at=expires_at_iso,
+    )
+
+
+@router.put("/session-timeout", response_model=SessionTimeoutUpdateResponse)
+def update_session_timeout(
+    payload: SessionTimeoutUpdateRequest,
+    admin_ctx: tuple[AdminUser, AdminSession] = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> SessionTimeoutUpdateResponse:
+    _, session = admin_ctx
+    return auth_service.update_admin_session_timeout(
+        db,
+        session,
+        session_timeout_minutes=payload.session_timeout_minutes,
+    )
+
+
+@router.post("/change-password", response_model=ChangePasswordResponse)
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    admin_ctx: tuple[AdminUser, AdminSession] = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ChangePasswordResponse:
+    enforce_rate_limit(
+        db,
+        namespace="auth-change-password",
+        identifier=get_client_ip(request),
+        max_requests=5,
+        window_seconds=900,
+    )
+    user, session = admin_ctx
+    return auth_service.change_admin_password(
+        db,
+        settings,
+        user=user,
+        current_session=session,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
+    )
 
 
 @router.post("/forgot-password", response_model=MessageResponse)

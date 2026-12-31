@@ -222,3 +222,120 @@ def test_expired_otp_rejected_and_max_attempts_enforced(
         json={"email": admin_user.email, "otp": latest_otp},
     )
     assert locked_res.status_code == 400
+
+
+def test_custom_session_timeout_preserved_on_refresh_and_updatable(
+    client: TestClient,
+    admin_user: AdminUser,
+    db_session: Session,
+) -> None:
+    from app.models.auth import AdminSession
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={
+            "email": admin_user.email,
+            "password": "InitialAdminPassphrase!2026",
+            "session_timeout_minutes": 30,
+        },
+    )
+    assert login_res.status_code == 200
+    body = login_res.json()
+    assert body["session_timeout_minutes"] == 30
+    assert body["session_expires_at"]
+    initial_exp = datetime.fromisoformat(body["session_expires_at"].replace("Z", "+00:00"))
+    now = datetime.now(timezone.utc)
+    delta_minutes = (initial_exp - now).total_seconds() / 60
+    assert 28 <= delta_minutes <= 31
+
+    # Refreshing preserves the custom 30-minute expiration window instead of extending to 14 days
+    refresh_res = client.post("/api/auth/refresh", json={"refresh_token": body["refresh_token"]})
+    assert refresh_res.status_code == 200
+    refreshed = refresh_res.json()
+    refreshed_exp = datetime.fromisoformat(refreshed["session_expires_at"].replace("Z", "+00:00"))
+    assert abs((refreshed_exp - initial_exp).total_seconds()) < 2
+
+    # Updating session timeout to 4 hours (240 min) updates DB immediately
+    update_res = client.put(
+        "/api/auth/session-timeout",
+        headers={"Authorization": f"Bearer {refreshed['access_token']}"},
+        json={"session_timeout_minutes": 240},
+    )
+    assert update_res.status_code == 200
+    updated_body = update_res.json()
+    assert updated_body["session_timeout_minutes"] == 240
+    updated_exp = datetime.fromisoformat(updated_body["session_expires_at"].replace("Z", "+00:00"))
+    assert 238 <= (updated_exp - datetime.now(timezone.utc)).total_seconds() / 60 <= 241
+
+    # Invalid timeout rejected with 422
+    bad_res = client.put(
+        "/api/auth/session-timeout",
+        headers={"Authorization": f"Bearer {refreshed['access_token']}"},
+        json={"session_timeout_minutes": 7},
+    )
+    assert bad_res.status_code == 422
+
+    # Once expires_at passes, /api/auth/me rejects immediately
+    session_row = db_session.scalar(select(AdminSession).where(AdminSession.user_id == admin_user.id))
+    assert session_row is not None
+    session_row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=10)
+    db_session.commit()
+    expired_me = client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {refreshed['access_token']}"},
+    )
+    assert expired_me.status_code == 401
+
+
+def test_change_password_from_authenticated_admin_rotates_tokens_and_revokes_other_sessions(
+    client: TestClient,
+    admin_user: AdminUser,
+) -> None:
+    session_one = client.post(
+        "/api/auth/login",
+        json={"email": admin_user.email, "password": "InitialAdminPassphrase!2026"},
+    ).json()
+    session_two = client.post(
+        "/api/auth/login",
+        json={"email": admin_user.email, "password": "InitialAdminPassphrase!2026"},
+    ).json()
+
+    # Wrong current password returns 400 (not 401)
+    wrong_res = client.post(
+        "/api/auth/change-password",
+        headers={"Authorization": f"Bearer {session_one['access_token']}"},
+        json={"current_password": "WrongPassword!999", "new_password": "UpdatedStrongPassword!2026"},
+    )
+    assert wrong_res.status_code == 400
+
+    # Same password rejected
+    same_res = client.post(
+        "/api/auth/change-password",
+        headers={"Authorization": f"Bearer {session_one['access_token']}"},
+        json={"current_password": "InitialAdminPassphrase!2026", "new_password": "InitialAdminPassphrase!2026"},
+    )
+    assert same_res.status_code == 400
+
+    # Valid password update succeeds and issues fresh tokens for current session
+    ok_res = client.post(
+        "/api/auth/change-password",
+        headers={"Authorization": f"Bearer {session_one['access_token']}"},
+        json={"current_password": "InitialAdminPassphrase!2026", "new_password": "UpdatedStrongPassword!2026"},
+    )
+    assert ok_res.status_code == 200
+    updated = ok_res.json()
+    assert updated["access_token"] != session_one["access_token"]
+    assert updated["refresh_token"] != session_one["refresh_token"]
+
+    # Current session remains active with the fresh token
+    me_current = client.get("/api/auth/me", headers={"Authorization": f"Bearer {updated['access_token']}"})
+    assert me_current.status_code == 200
+
+    # Old access token and other device session are immediately revoked
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {session_one['access_token']}"}).status_code == 401
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {session_two['access_token']}"}).status_code == 401
+    assert client.post("/api/auth/refresh", json={"refresh_token": session_two["refresh_token"]}).status_code == 401
+
+    # Old password fails on login, new password works
+    assert client.post("/api/auth/login", json={"email": admin_user.email, "password": "InitialAdminPassphrase!2026"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": admin_user.email, "password": "UpdatedStrongPassword!2026"}).status_code == 200

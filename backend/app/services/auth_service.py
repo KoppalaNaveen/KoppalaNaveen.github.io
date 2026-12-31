@@ -8,7 +8,14 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models.auth import AdminSession, AdminUser, PasswordResetOtp
-from app.schemas.auth import AdminUserOut, TokenResponse, VerifyOtpResponse
+from app.schemas.auth import (
+    ALLOWED_SESSION_TIMEOUT_MINUTES,
+    AdminUserOut,
+    ChangePasswordResponse,
+    SessionTimeoutUpdateResponse,
+    TokenResponse,
+    VerifyOtpResponse,
+)
 from app.security.jwt import create_access_token
 from app.security.password import hash_otp, hash_password, verify_otp_hash, verify_password
 from app.security.tokens import generate_opaque_token, generate_six_digit_otp, sha256_hex
@@ -32,17 +39,28 @@ def _issue_session_tokens(
     user: AdminUser,
     settings: Settings,
     *,
+    session_timeout_minutes: int | None = None,
     user_agent: str | None = None,
     ip_address: str | None = None,
 ) -> TokenResponse:
     now = _utcnow()
     session_id = str(uuid.uuid4())
     refresh_token = generate_opaque_token(32)
+    if session_timeout_minutes is not None:
+        if session_timeout_minutes not in ALLOWED_SESSION_TIMEOUT_MINUTES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported session timeout duration.",
+            )
+        expires_at = now + timedelta(minutes=session_timeout_minutes)
+    else:
+        expires_at = now + timedelta(days=settings.refresh_token_expire_days)
+
     session = AdminSession(
         id=session_id,
         user_id=user.id,
         refresh_token_hash=sha256_hex(refresh_token),
-        expires_at=now + timedelta(days=settings.refresh_token_expire_days),
+        expires_at=expires_at,
         revoked_at=None,
         user_agent=(user_agent or "")[:512] or None,
         ip_address=(ip_address or "")[:128] or None,
@@ -52,6 +70,11 @@ def _issue_session_tokens(
     db.add(session)
     db.commit()
 
+    access_minutes = (
+        min(settings.access_token_expire_minutes, session_timeout_minutes)
+        if session_timeout_minutes is not None
+        else settings.access_token_expire_minutes
+    )
     access_token, expires_in = create_access_token(
         user_id=user.id,
         email=user.email,
@@ -59,13 +82,21 @@ def _issue_session_tokens(
         session_id=session_id,
         token_version=user.token_version,
         secret_key=settings.jwt_secret_key,
-        expires_minutes=settings.access_token_expire_minutes,
+        expires_minutes=access_minutes,
     )
+    expires_at_iso = _as_utc(expires_at).isoformat()
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=expires_in,
-        user=AdminUserOut(id=user.id, email=user.email, role=user.role),
+        session_expires_at=expires_at_iso,
+        session_timeout_minutes=session_timeout_minutes,
+        user=AdminUserOut(
+            id=user.id,
+            email=user.email,
+            role=user.role,
+            session_expires_at=expires_at_iso,
+        ),
     )
 
 
@@ -75,6 +106,7 @@ def login_admin(
     *,
     email: str,
     password: str,
+    session_timeout_minutes: int | None = None,
     user_agent: str | None = None,
     ip_address: str | None = None,
 ) -> TokenResponse:
@@ -90,7 +122,14 @@ def login_admin(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator role required.",
         )
-    return _issue_session_tokens(db, user, settings, user_agent=user_agent, ip_address=ip_address)
+    return _issue_session_tokens(
+        db,
+        user,
+        settings,
+        session_timeout_minutes=session_timeout_minutes,
+        user_agent=user_agent,
+        ip_address=ip_address,
+    )
 
 
 def refresh_admin_session(
@@ -120,12 +159,20 @@ def refresh_admin_session(
         )
 
     # Rotate refresh token so stolen refresh tokens cannot be reused after refresh.
+    # Preserve explicit custom session timeouts (shorter than default refresh lifetime).
     new_refresh = generate_opaque_token(32)
     session.refresh_token_hash = sha256_hex(new_refresh)
     session.last_used_at = now
-    session.expires_at = now + timedelta(days=settings.refresh_token_expire_days)
+    default_lifetime = timedelta(days=settings.refresh_token_expire_days)
+    current_expires = _as_utc(session.expires_at)
+    current_created = _as_utc(session.created_at)
+    if (current_expires - current_created) >= (default_lifetime - timedelta(minutes=1)):
+        session.expires_at = now + default_lifetime
     db.commit()
 
+    expires_at_utc = _as_utc(session.expires_at)
+    remaining_minutes = max(1, int((expires_at_utc - now).total_seconds() // 60) or 1)
+    access_minutes = min(settings.access_token_expire_minutes, remaining_minutes)
     access_token, expires_in = create_access_token(
         user_id=user.id,
         email=user.email,
@@ -133,13 +180,125 @@ def refresh_admin_session(
         session_id=session.id,
         token_version=user.token_version,
         secret_key=settings.jwt_secret_key,
-        expires_minutes=settings.access_token_expire_minutes,
+        expires_minutes=access_minutes,
     )
+    expires_at_iso = expires_at_utc.isoformat()
     return TokenResponse(
         access_token=access_token,
         refresh_token=new_refresh,
         expires_in=expires_in,
-        user=AdminUserOut(id=user.id, email=user.email, role=user.role),
+        session_expires_at=expires_at_iso,
+        user=AdminUserOut(
+            id=user.id,
+            email=user.email,
+            role=user.role,
+            session_expires_at=expires_at_iso,
+        ),
+    )
+
+
+def update_admin_session_timeout(
+    db: Session,
+    session: AdminSession,
+    *,
+    session_timeout_minutes: int,
+) -> SessionTimeoutUpdateResponse:
+    if session_timeout_minutes not in ALLOWED_SESSION_TIMEOUT_MINUTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported session timeout duration.",
+        )
+    now = _utcnow()
+    new_expires_at = now + timedelta(minutes=session_timeout_minutes)
+    session.expires_at = new_expires_at
+    session.last_used_at = now
+    db.commit()
+    expires_at_iso = _as_utc(new_expires_at).isoformat()
+    label = (
+        f"{session_timeout_minutes // 60} hour"
+        + ("" if session_timeout_minutes == 60 else "s")
+        if session_timeout_minutes >= 60
+        else f"{session_timeout_minutes} minutes"
+    )
+    return SessionTimeoutUpdateResponse(
+        session_timeout_minutes=session_timeout_minutes,
+        session_expires_at=expires_at_iso,
+        message=f"Session timeout updated to {label}.",
+    )
+
+
+def change_admin_password(
+    db: Session,
+    settings: Settings,
+    *,
+    user: AdminUser,
+    current_session: AdminSession,
+    current_password: str,
+    new_password: str,
+) -> ChangePasswordResponse:
+    if not verify_password(current_password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect.",
+        )
+    if len(new_password) < 12:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be at least 12 characters long.",
+        )
+    if new_password == current_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from your current password.",
+        )
+
+    now = _utcnow()
+    user.password_hash = hash_password(new_password)
+    user.token_version += 1
+    user.updated_at = now
+
+    # Revoke every other active session across other devices/tabs.
+    db.execute(
+        update(AdminSession)
+        .where(
+            AdminSession.user_id == user.id,
+            AdminSession.id != current_session.id,
+            AdminSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+
+    # Rotate the current session's refresh token and mint a fresh access token with the new token_version.
+    new_refresh = generate_opaque_token(32)
+    current_session.refresh_token_hash = sha256_hex(new_refresh)
+    current_session.last_used_at = now
+    db.commit()
+
+    expires_at_utc = _as_utc(current_session.expires_at)
+    remaining_minutes = max(1, int((expires_at_utc - now).total_seconds() // 60) or 1)
+    access_minutes = min(settings.access_token_expire_minutes, remaining_minutes)
+    access_token, expires_in = create_access_token(
+        user_id=user.id,
+        email=user.email,
+        role=user.role,
+        session_id=current_session.id,
+        token_version=user.token_version,
+        secret_key=settings.jwt_secret_key,
+        expires_minutes=access_minutes,
+    )
+    expires_at_iso = expires_at_utc.isoformat()
+    return ChangePasswordResponse(
+        message="Password updated successfully. Other active sessions have been signed out.",
+        access_token=access_token,
+        refresh_token=new_refresh,
+        expires_in=expires_in,
+        session_expires_at=expires_at_iso,
+        user=AdminUserOut(
+            id=user.id,
+            email=user.email,
+            role=user.role,
+            session_expires_at=expires_at_iso,
+        ),
     )
 
 

@@ -1,5 +1,9 @@
 (function () {
   const SESSION_KEY = 'portfolio-local-admin-session';
+  const LOCAL_EXPIRES_KEY = 'portfolio-local-admin-expires-at';
+  const TIMEOUT_PREF_KEY = 'portfolio-admin-session-timeout-minutes';
+  const ALLOWED_TIMEOUTS = new Set([15, 30, 60, 120, 240, 480, 1440]);
+  const DEFAULT_TIMEOUT_MINUTES = 60;
   const ITERATIONS = 310000;
   const setupPanel = document.getElementById('adminSetup');
   const setupForm = document.getElementById('adminSetupForm');
@@ -28,6 +32,173 @@
   let recoveryEmail = '';
   let verifiedResetToken = '';
   let resendCooldownTimer = null;
+  let sessionCountdownTimer = null;
+  let activeSessionExpiresAtMs = null;
+  let sessionExpiryTriggered = false;
+
+  const centralTimeoutSelect = document.getElementById('centralSessionTimeoutSelect');
+  const localTimeoutSelect = document.getElementById('localSessionTimeoutSelect');
+  const securityTimeoutSelect = document.getElementById('securitySessionTimeoutSelect');
+  const sessionTimeoutForm = document.getElementById('sessionTimeoutForm');
+  const saveSessionTimeoutButton = document.getElementById('saveSessionTimeoutButton');
+  const sessionTimeoutStatus = document.getElementById('sessionTimeoutStatus');
+  const sessionRemainingDisplay = document.getElementById('sessionRemainingDisplay');
+  const timerPill = document.getElementById('adminSessionTimerPill');
+  const timerText = document.getElementById('adminSessionTimerText');
+  const changePasswordForm = document.getElementById('changePasswordForm');
+  const changePasswordButton = document.getElementById('changePasswordButton');
+  const changePasswordStatus = document.getElementById('changePasswordStatus');
+  const changePasswordHint = document.getElementById('changePasswordHint');
+  const changeNewPasswordInput = document.getElementById('changeNewPassword');
+  const changePasswordStrength = document.getElementById('changePasswordStrength');
+
+  function getSavedTimeoutMinutes() {
+    try {
+      const parsed = Number(localStorage.getItem(TIMEOUT_PREF_KEY));
+      if (ALLOWED_TIMEOUTS.has(parsed)) return parsed;
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_TIMEOUT_MINUTES;
+  }
+
+  function saveTimeoutPreference(minutes) {
+    if (!ALLOWED_TIMEOUTS.has(minutes)) return;
+    try {
+      localStorage.setItem(TIMEOUT_PREF_KEY, String(minutes));
+    } catch {
+      // Ignore storage errors
+    }
+    syncTimeoutSelects(minutes);
+  }
+
+  function syncTimeoutSelects(minutes) {
+    const val = String(ALLOWED_TIMEOUTS.has(minutes) ? minutes : DEFAULT_TIMEOUT_MINUTES);
+    if (centralTimeoutSelect) centralTimeoutSelect.value = val;
+    if (localTimeoutSelect) localTimeoutSelect.value = val;
+    if (securityTimeoutSelect) securityTimeoutSelect.value = val;
+  }
+
+  function formatTimeoutLabel(minutes) {
+    if (minutes >= 60) {
+      const hours = minutes / 60;
+      return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+    }
+    return `${minutes} minutes`;
+  }
+
+  function formatRemaining(ms) {
+    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    if (hours > 0) {
+      return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+    }
+    return `${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`;
+  }
+
+  function setInlineStatus(el, message, isError) {
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('is-error', Boolean(isError));
+  }
+
+  function updateHeaderUserDisplay(user) {
+    const avatarEl = document.getElementById('adminHeaderUserAvatar');
+    const nameEl = document.getElementById('adminHeaderUserName');
+    const emailEl = document.getElementById('adminHeaderUserEmail');
+    if (user && user.email) {
+      if (nameEl) nameEl.textContent = 'Koppala Naveen';
+      if (emailEl) emailEl.textContent = user.email;
+      if (avatarEl) avatarEl.textContent = 'KN';
+      return;
+    }
+    if (emailEl) emailEl.textContent = isCentralized() ? 'Centralized Admin' : 'Local Console';
+    if (avatarEl) avatarEl.textContent = 'KN';
+  }
+
+  function stopSessionCountdown() {
+    if (sessionCountdownTimer) {
+      clearInterval(sessionCountdownTimer);
+      sessionCountdownTimer = null;
+    }
+  }
+
+  async function expireSessionAutomatically() {
+    if (sessionExpiryTriggered) return;
+    sessionExpiryTriggered = true;
+    stopSessionCountdown();
+    if (isCentralized()) {
+      const token = window.PortfolioAuthSession && window.PortfolioAuthSession.getAccessToken();
+      if (token) {
+        try {
+          await fetch(`${apiBase()}/api/auth/logout`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` }
+          });
+        } catch {
+          // Always clear local session even on network error
+        }
+      }
+      if (window.PortfolioAuthSession) window.PortfolioAuthSession.clear();
+      if (window.PortfolioStore && window.PortfolioStore.invalidateRemoteCache) {
+        window.PortfolioStore.invalidateRemoteCache();
+      }
+    } else {
+      sessionStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(LOCAL_EXPIRES_KEY);
+    }
+    try {
+      sessionStorage.setItem('portfolio-admin-expired-notice', '1');
+    } catch {
+      // Ignore storage errors
+    }
+    window.location.reload();
+  }
+
+  function renderSessionCountdown() {
+    if (!activeSessionExpiresAtMs) {
+      if (timerPill) timerPill.hidden = true;
+      if (sessionRemainingDisplay) {
+        sessionRemainingDisplay.textContent = 'Active';
+        sessionRemainingDisplay.classList.remove('is-warning');
+      }
+      return;
+    }
+    const remainingMs = activeSessionExpiresAtMs - Date.now();
+    if (remainingMs <= 0) {
+      expireSessionAutomatically();
+      return;
+    }
+    const formatted = formatRemaining(remainingMs);
+    const isWarning = remainingMs <= 5 * 60 * 1000;
+    if (timerPill) {
+      timerPill.hidden = false;
+      timerPill.classList.toggle('is-warning', isWarning);
+    }
+    if (timerText) timerText.textContent = formatted;
+    if (sessionRemainingDisplay) {
+      sessionRemainingDisplay.textContent = `${formatted} remaining`;
+      sessionRemainingDisplay.classList.toggle('is-warning', isWarning);
+    }
+  }
+
+  function startSessionCountdown(expiresAtIsoOrMs) {
+    stopSessionCountdown();
+    sessionExpiryTriggered = false;
+    const ms = typeof expiresAtIsoOrMs === 'number'
+      ? expiresAtIsoOrMs
+      : Date.parse(String(expiresAtIsoOrMs || ''));
+    if (!Number.isFinite(ms)) {
+      activeSessionExpiresAtMs = null;
+      renderSessionCountdown();
+      return;
+    }
+    activeSessionExpiresAtMs = ms;
+    renderSessionCountdown();
+    sessionCountdownTimer = setInterval(renderSessionCountdown, 1000);
+  }
 
   function isCentralized() {
     return Boolean(window.PortfolioConfig && window.PortfolioConfig.isCentralizedEnabled());
@@ -130,7 +301,10 @@
     if (sessionBadge) {
       sessionBadge.title = 'Authenticated centralized session';
       const label = sessionBadge.querySelector('span:last-child');
-      if (label) label.textContent = 'Centralized session';
+      if (label) label.textContent = 'Published';
+    }
+    if (changePasswordHint) {
+      changePasswordHint.textContent = 'Change your centralized admin password while signed in. Other active devices will be signed out.';
     }
     if (dashboardEyebrow) dashboardEyebrow.textContent = 'CENTRALIZED DASHBOARD';
     if (localWarning) {
@@ -186,11 +360,33 @@
     return managerLoad;
   }
 
-  async function showDashboard(statusMessage) {
+  async function showDashboard(statusMessage, user) {
     hideAllAuthPanels();
     dashboard.hidden = false;
     adminCard.classList.add('is-dashboard');
     setStatus(statusMessage || (isCentralized() ? 'Authenticated centralized session active.' : 'Local session active in this tab.'), false);
+    updateHeaderUserDisplay(user || (window.PortfolioAuthSession && window.PortfolioAuthSession.read()?.user));
+    syncTimeoutSelects(getSavedTimeoutMinutes());
+    if (!isCentralized() && changePasswordHint) {
+      changePasswordHint.textContent = 'Update the local passphrase stored in this browser\'s IndexedDB.';
+    }
+    if (isCentralized()) {
+      const session = window.PortfolioAuthSession && window.PortfolioAuthSession.read();
+      if (session && session.sessionExpiresAt) {
+        startSessionCountdown(session.sessionExpiresAt);
+      } else {
+        startSessionCountdown(Date.now() + getSavedTimeoutMinutes() * 60 * 1000);
+      }
+    } else {
+      const storedExp = Number(sessionStorage.getItem(LOCAL_EXPIRES_KEY));
+      if (Number.isFinite(storedExp) && storedExp > Date.now()) {
+        startSessionCountdown(storedExp);
+      } else {
+        const nextExp = Date.now() + getSavedTimeoutMinutes() * 60 * 1000;
+        sessionStorage.setItem(LOCAL_EXPIRES_KEY, String(nextExp));
+        startSessionCountdown(nextExp);
+      }
+    }
     try {
       await loadManager();
     } catch (error) {
@@ -201,7 +397,12 @@
 
   async function verifyCentralizedSession() {
     const session = window.PortfolioAuthSession && window.PortfolioAuthSession.read();
-    if (!session || !session.accessToken) return false;
+    if (!session || !session.accessToken) return null;
+
+    if (session.sessionExpiresAt && Date.parse(session.sessionExpiresAt) <= Date.now()) {
+      window.PortfolioAuthSession.clear();
+      return null;
+    }
 
     const tryMe = async (token) => fetch(`${apiBase()}/api/auth/me`, {
       method: 'GET',
@@ -211,14 +412,21 @@
     let res = await tryMe(session.accessToken);
     if (res.status === 401) {
       const refreshed = await window.PortfolioAuthSession.refresh();
-      if (!refreshed || !refreshed.accessToken) return false;
+      if (!refreshed || !refreshed.accessToken) return null;
       res = await tryMe(refreshed.accessToken);
     }
     if (!res.ok) {
       window.PortfolioAuthSession.clear();
-      return false;
+      return null;
     }
-    return true;
+    const me = await res.json().catch(() => null);
+    if (me && window.PortfolioAuthSession.updateMeta) {
+      window.PortfolioAuthSession.updateMeta({
+        user: me,
+        sessionExpiresAt: me.session_expires_at || session.sessionExpiresAt || null
+      });
+    }
+    return me || true;
   }
 
   function startResendCooldown(seconds) {
@@ -241,17 +449,26 @@
   }
 
   async function initialize() {
+    syncTimeoutSelects(getSavedTimeoutMinutes());
+    let expiredNotice = false;
+    try {
+      expiredNotice = sessionStorage.getItem('portfolio-admin-expired-notice') === '1';
+      if (expiredNotice) sessionStorage.removeItem('portfolio-admin-expired-notice');
+    } catch {
+      expiredNotice = false;
+    }
+
     if (isCentralized()) {
       applyCentralizedChrome();
       try {
-        const authenticated = await verifyCentralizedSession();
-        if (authenticated) {
-          await showDashboard('Authenticated centralized session active.');
+        const authenticatedUser = await verifyCentralizedSession();
+        if (authenticatedUser) {
+          await showDashboard('Authenticated centralized session active.', authenticatedUser === true ? null : authenticatedUser);
           return;
         }
         hideAllAuthPanels();
         if (centralLoginPanel) centralLoginPanel.hidden = false;
-        setStatus('', false);
+        setStatus(expiredNotice ? 'Your session expired. Please sign in again.' : '', expiredNotice);
       } catch (error) {
         hideAllAuthPanels();
         if (centralLoginPanel) centralLoginPanel.hidden = false;
@@ -263,14 +480,17 @@
     try {
       await window.PortfolioStore.initialize(window.PortfolioSeedProjects || []);
       const credential = await window.PortfolioStore.getAdminCredential();
-      if (sessionStorage.getItem(SESSION_KEY) === 'active' && credential) {
+      const storedExp = Number(sessionStorage.getItem(LOCAL_EXPIRES_KEY));
+      const notExpired = !Number.isFinite(storedExp) || storedExp > Date.now();
+      if (sessionStorage.getItem(SESSION_KEY) === 'active' && credential && notExpired) {
         await showDashboard('Local session active in this tab.');
         return;
       }
       sessionStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(LOCAL_EXPIRES_KEY);
       setupPanel.hidden = Boolean(credential);
       loginPanel.hidden = !credential;
-      setStatus('', false);
+      setStatus(expiredNotice ? 'Your session expired. Please sign in again.' : '', expiredNotice);
     } catch (error) {
       setupPanel.hidden = true;
       loginPanel.hidden = true;
@@ -286,6 +506,9 @@
       const values = new FormData(centralLoginForm);
       const email = String(values.get('email') || '').trim();
       const password = String(values.get('password') || '');
+      const requestedTimeout = Number(values.get('sessionTimeoutMinutes') || getSavedTimeoutMinutes());
+      const sessionTimeoutMinutes = ALLOWED_TIMEOUTS.has(requestedTimeout) ? requestedTimeout : DEFAULT_TIMEOUT_MINUTES;
+      saveTimeoutPreference(sessionTimeoutMinutes);
 
       setBusy(centralLoginForm, true, 'Signing in...');
       setStatus('Verifying credentials…', false);
@@ -293,18 +516,30 @@
         const response = await fetch(`${apiBase()}/api/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password })
+          body: JSON.stringify({
+            email,
+            password,
+            session_timeout_minutes: sessionTimeoutMinutes
+          })
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(data.detail || 'Sign in failed. Check your email and password.');
         }
-        window.PortfolioAuthSession.write(data);
+        const enriched = {
+          ...data,
+          session_timeout_minutes: data.session_timeout_minutes || sessionTimeoutMinutes,
+          session_expires_at:
+            data.session_expires_at ||
+            new Date(Date.now() + sessionTimeoutMinutes * 60 * 1000).toISOString()
+        };
+        window.PortfolioAuthSession.write(enriched);
         if (window.PortfolioStore && window.PortfolioStore.invalidateRemoteCache) {
           window.PortfolioStore.invalidateRemoteCache();
         }
         centralLoginForm.reset();
-        await showDashboard(`Signed in as ${data.user ? data.user.email : email}.`);
+        syncTimeoutSelects(sessionTimeoutMinutes);
+        await showDashboard(`Signed in as ${data.user ? data.user.email : email}.`, data.user || null);
       } catch (error) {
         setStatus(friendlyNetworkError(error, 'Sign in failed.'), true);
       } finally {
@@ -523,7 +758,11 @@
         return;
       }
       loginForm.reset();
+      const requestedTimeout = Number(values.get('sessionTimeoutMinutes') || getSavedTimeoutMinutes());
+      const sessionTimeoutMinutes = ALLOWED_TIMEOUTS.has(requestedTimeout) ? requestedTimeout : DEFAULT_TIMEOUT_MINUTES;
+      saveTimeoutPreference(sessionTimeoutMinutes);
       sessionStorage.setItem(SESSION_KEY, 'active');
+      sessionStorage.setItem(LOCAL_EXPIRES_KEY, String(Date.now() + sessionTimeoutMinutes * 60 * 1000));
       await showDashboard('Local session active in this tab.');
     } catch (error) {
       console.error('Local admin sign-in could not be completed.', error);
@@ -533,7 +772,221 @@
     }
   });
 
+  // Account & Security: Session Timeout & Change Password handlers
+  if (sessionTimeoutForm) {
+    if (saveSessionTimeoutButton) saveSessionTimeoutButton.dataset.label = 'Save timeout';
+    sessionTimeoutForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const selectedMinutes = Number(securityTimeoutSelect ? securityTimeoutSelect.value : DEFAULT_TIMEOUT_MINUTES);
+      if (!ALLOWED_TIMEOUTS.has(selectedMinutes)) {
+        setInlineStatus(sessionTimeoutStatus, 'Choose a valid session timeout duration.', true);
+        return;
+      }
+      setBusy(sessionTimeoutForm, true, 'Saving...');
+      setInlineStatus(sessionTimeoutStatus, 'Updating session timeout…', false);
+      try {
+        saveTimeoutPreference(selectedMinutes);
+        if (isCentralized()) {
+          const makeRequest = (token) => fetch(`${apiBase()}/api/auth/session-timeout`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`
+            },
+            body: JSON.stringify({ session_timeout_minutes: selectedMinutes })
+          });
+          let token = window.PortfolioAuthSession && window.PortfolioAuthSession.getAccessToken();
+          let res = await makeRequest(token);
+          if (res.status === 401 && window.PortfolioAuthSession) {
+            const refreshed = await window.PortfolioAuthSession.refresh();
+            if (refreshed && refreshed.accessToken) {
+              token = refreshed.accessToken;
+              res = await makeRequest(token);
+            }
+          }
+          if (res.status === 404 || res.status === 405) {
+            const fallbackExpIso = new Date(Date.now() + selectedMinutes * 60 * 1000).toISOString();
+            if (window.PortfolioAuthSession && window.PortfolioAuthSession.updateMeta) {
+              window.PortfolioAuthSession.updateMeta({
+                sessionExpiresAt: fallbackExpIso,
+                sessionTimeoutMinutes: selectedMinutes
+              });
+            }
+            startSessionCountdown(fallbackExpIso);
+            setInlineStatus(
+              sessionTimeoutStatus,
+              `Session timeout set to ${formatTimeoutLabel(selectedMinutes)} in this browser. Deploy backend update to sync across devices.`,
+              false
+            );
+            return;
+          }
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.detail || 'Could not update session timeout.');
+          }
+          const expiresAtIso = data.session_expires_at || new Date(Date.now() + selectedMinutes * 60 * 1000).toISOString();
+          if (window.PortfolioAuthSession && window.PortfolioAuthSession.updateMeta) {
+            window.PortfolioAuthSession.updateMeta({
+              sessionExpiresAt: expiresAtIso,
+              sessionTimeoutMinutes: selectedMinutes
+            });
+          }
+          startSessionCountdown(expiresAtIso);
+          setInlineStatus(sessionTimeoutStatus, data.message || `Session timeout updated to ${formatTimeoutLabel(selectedMinutes)}.`, false);
+        } else {
+          const nextExp = Date.now() + selectedMinutes * 60 * 1000;
+          sessionStorage.setItem(LOCAL_EXPIRES_KEY, String(nextExp));
+          startSessionCountdown(nextExp);
+          setInlineStatus(sessionTimeoutStatus, `Session timeout updated to ${formatTimeoutLabel(selectedMinutes)}.`, false);
+        }
+      } catch (error) {
+        setInlineStatus(sessionTimeoutStatus, friendlyNetworkError(error, 'Could not update session timeout.'), true);
+      } finally {
+        setBusy(sessionTimeoutForm, false, 'Saving...');
+      }
+    });
+  }
+
+  if (changeNewPasswordInput && changePasswordStrength) {
+    changeNewPasswordInput.addEventListener('input', () => {
+      const value = changeNewPasswordInput.value || '';
+      if (!value) {
+        changePasswordStrength.textContent = 'Use at least 12 characters with a mix of letters, numbers, and symbols.';
+        changePasswordStrength.classList.remove('is-error');
+        return;
+      }
+      if (value.length < 12) {
+        changePasswordStrength.textContent = `${12 - value.length} more character${12 - value.length === 1 ? '' : 's'} required.`;
+        changePasswordStrength.classList.add('is-error');
+        return;
+      }
+      const score = [/[a-z]/.test(value), /[A-Z]/.test(value), /\d/.test(value), /[^A-Za-z0-9]/.test(value)].filter(Boolean).length;
+      const strengthLabel = score >= 4 ? 'Strong password' : score >= 3 ? 'Good password' : 'Fair — add numbers or symbols for extra strength';
+      changePasswordStrength.textContent = `${strengthLabel} (${value.length} characters).`;
+      changePasswordStrength.classList.remove('is-error');
+    });
+  }
+
+  document.querySelectorAll('[data-toggle-password]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const targetId = button.dataset.togglePassword;
+      const input = document.getElementById(targetId);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      button.textContent = show ? 'Hide' : 'Show';
+      button.setAttribute('aria-label', `${show ? 'Hide' : 'Show'} password`);
+    });
+  });
+
+  if (changePasswordForm) {
+    if (changePasswordButton) changePasswordButton.dataset.label = 'Update password';
+    changePasswordForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!changePasswordForm.reportValidity()) return;
+      const values = new FormData(changePasswordForm);
+      const currentPassword = String(values.get('currentPassword') || '');
+      const newPassword = String(values.get('newPassword') || '');
+      const confirmPassword = String(values.get('confirmPassword') || '');
+
+      if (newPassword.length < 12) {
+        setInlineStatus(changePasswordStatus, 'New password must be at least 12 characters long.', true);
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setInlineStatus(changePasswordStatus, 'New password and confirmation do not match.', true);
+        return;
+      }
+      if (newPassword === currentPassword) {
+        setInlineStatus(changePasswordStatus, 'New password must be different from your current password.', true);
+        return;
+      }
+
+      setBusy(changePasswordForm, true, 'Updating...');
+      setInlineStatus(changePasswordStatus, 'Verifying current password and updating…', false);
+      try {
+        if (isCentralized()) {
+          const makeRequest = (token) => fetch(`${apiBase()}/api/auth/change-password`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`
+            },
+            body: JSON.stringify({
+              current_password: currentPassword,
+              new_password: newPassword
+            })
+          });
+          let token = window.PortfolioAuthSession && window.PortfolioAuthSession.getAccessToken();
+          let res = await makeRequest(token);
+          if (res.status === 401 && window.PortfolioAuthSession) {
+            const refreshed = await window.PortfolioAuthSession.refresh();
+            if (refreshed && refreshed.accessToken) {
+              token = refreshed.accessToken;
+              res = await makeRequest(token);
+            }
+          }
+          if (res.status === 404 || res.status === 405) {
+            throw new Error('The backend password-update endpoint is not deployed yet. Push the backend update to Render and try again.');
+          }
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.detail || 'Could not update password.');
+          }
+          if (data.access_token && data.refresh_token && window.PortfolioAuthSession) {
+            window.PortfolioAuthSession.write(data);
+          }
+          if (data.session_expires_at) {
+            startSessionCountdown(data.session_expires_at);
+          }
+          changePasswordForm.reset();
+          if (changePasswordStrength) {
+            changePasswordStrength.textContent = 'Use at least 12 characters with a mix of letters, numbers, and symbols.';
+            changePasswordStrength.classList.remove('is-error');
+          }
+          setInlineStatus(changePasswordStatus, data.message || 'Password updated successfully.', false);
+        } else {
+          const credential = await window.PortfolioStore.getAdminCredential();
+          if (!credential || credential.algorithm !== 'PBKDF2-SHA-256' ||
+              !Number.isInteger(credential.iterations) || credential.iterations < 100000) {
+            throw new Error('The saved local passphrase record is missing or unsupported.');
+          }
+          const candidate = await derivePassword(currentPassword, base64ToBytes(credential.salt));
+          if (!equalBytes(candidate, base64ToBytes(credential.hash))) {
+            setInlineStatus(changePasswordStatus, 'Current passphrase is incorrect.', true);
+            return;
+          }
+          const salt = window.crypto.getRandomValues(new Uint8Array(16));
+          const hash = await derivePassword(newPassword, salt);
+          await window.PortfolioStore.saveAdminCredential({
+            algorithm: 'PBKDF2-SHA-256',
+            iterations: ITERATIONS,
+            salt: bytesToBase64(salt),
+            hash: bytesToBase64(hash)
+          });
+          changePasswordForm.reset();
+          if (changePasswordStrength) {
+            changePasswordStrength.textContent = 'Use at least 12 characters with a mix of letters, numbers, and symbols.';
+            changePasswordStrength.classList.remove('is-error');
+          }
+          setInlineStatus(changePasswordStatus, 'Local passphrase updated successfully.', false);
+        }
+      } catch (error) {
+        setInlineStatus(changePasswordStatus, friendlyNetworkError(error, 'Could not update password.'), true);
+      } finally {
+        setBusy(changePasswordForm, false, 'Updating...');
+      }
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && activeSessionExpiresAtMs) {
+      renderSessionCountdown();
+    }
+  });
+
   async function logout() {
+    stopSessionCountdown();
     if (isCentralized()) {
       const token = window.PortfolioAuthSession && window.PortfolioAuthSession.getAccessToken();
       if (token) {
@@ -554,11 +1007,14 @@
       return;
     }
     sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(LOCAL_EXPIRES_KEY);
     window.location.reload();
   }
 
   document.getElementById('adminLogoutButton').addEventListener('click', logout);
   document.getElementById('adminDialogLogoutButton').addEventListener('click', logout);
+  const sidebarLogoutBtn = document.getElementById('adminSidebarLogoutButton');
+  if (sidebarLogoutBtn) sidebarLogoutBtn.addEventListener('click', logout);
 
   prepareForms();
   initialize();

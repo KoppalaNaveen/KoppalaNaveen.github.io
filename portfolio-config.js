@@ -62,14 +62,40 @@
 
   function writeSession(tokenResponse) {
     if (!global.localStorage) return;
+    const existing = readSession();
     const payload = {
       apiBaseUrl: getApiBaseUrl(),
       accessToken: tokenResponse.access_token,
       refreshToken: tokenResponse.refresh_token,
-      user: tokenResponse.user || null,
+      user: tokenResponse.user || (existing && existing.user) || null,
+      sessionExpiresAt:
+        tokenResponse.session_expires_at ||
+        (tokenResponse.user && tokenResponse.user.session_expires_at) ||
+        (existing && existing.sessionExpiresAt) ||
+        null,
+      sessionTimeoutMinutes:
+        typeof tokenResponse.session_timeout_minutes === 'number'
+          ? tokenResponse.session_timeout_minutes
+          : (existing && typeof existing.sessionTimeoutMinutes === 'number'
+              ? existing.sessionTimeoutMinutes
+              : null),
       savedAt: new Date().toISOString()
     };
     global.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  }
+
+  function updateSessionMeta(meta) {
+    if (!global.localStorage) return null;
+    const existing = readSession();
+    if (!existing) return null;
+    const next = {
+      ...existing,
+      sessionExpiresAt: meta && meta.sessionExpiresAt !== undefined ? meta.sessionExpiresAt : existing.sessionExpiresAt,
+      sessionTimeoutMinutes: meta && meta.sessionTimeoutMinutes !== undefined ? meta.sessionTimeoutMinutes : existing.sessionTimeoutMinutes,
+      user: meta && meta.user ? meta.user : existing.user
+    };
+    global.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
+    return next;
   }
 
   function clearSession() {
@@ -118,6 +144,7 @@
   global.PortfolioAuthSession = Object.freeze({
     read: readSession,
     write: writeSession,
+    updateMeta: updateSessionMeta,
     clear: clearSession,
     refresh: refreshSession,
     getAccessToken() {

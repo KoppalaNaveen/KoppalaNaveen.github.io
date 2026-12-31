@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=research-management-1" />
-  <link rel="stylesheet" href="admin.css?v=contact-circular-1" />
+  <link rel="stylesheet" href="admin.css?v=studio-security-1" />
   <link rel="stylesheet" href="image-cropper.css?v=cropper-1" />
 </head>
 <body class="admin-page">
@@ -61,6 +61,16 @@
         <form id="adminLoginForm" novalidate>
           <label for="adminPassword">Passphrase</label>
           <input id="adminPassword" name="password" type="password" autocomplete="current-password" required />
+          <label for="localSessionTimeoutSelect">Session timeout</label>
+          <select id="localSessionTimeoutSelect" name="sessionTimeoutMinutes">
+            <option value="15">15 minutes</option>
+            <option value="30">30 minutes</option>
+            <option value="60" selected>1 hour</option>
+            <option value="120">2 hours</option>
+            <option value="240">4 hours</option>
+            <option value="480">8 hours</option>
+            <option value="1440">24 hours</option>
+          </select>
           <button class="button button-primary admin-login-button" id="adminLoginButton" type="submit">Unlock dashboard</button>
         </form>
       </section>
@@ -73,6 +83,16 @@
           <input id="centralLoginEmail" name="email" type="email" autocomplete="username" required />
           <label for="centralLoginPassword">Password</label>
           <input id="centralLoginPassword" name="password" type="password" autocomplete="current-password" required />
+          <label for="centralSessionTimeoutSelect">Keep me signed in for</label>
+          <select id="centralSessionTimeoutSelect" name="sessionTimeoutMinutes">
+            <option value="15">15 minutes</option>
+            <option value="30">30 minutes</option>
+            <option value="60" selected>1 hour</option>
+            <option value="120">2 hours</option>
+            <option value="240">4 hours</option>
+            <option value="480">8 hours</option>
+            <option value="1440">24 hours</option>
+          </select>
           <div class="admin-auth-actions">
             <button class="button button-primary admin-login-button" id="centralLoginButton" type="submit">Sign in to dashboard</button>
             <button class="admin-text-link" id="openForgotPasswordButton" type="button">Forgot password?</button>
@@ -162,8 +182,8 @@
   </main>
 
   <dialog class="management-dialog" id="managementDialog" aria-labelledby="managementTitle">
-    <div class="management-shell" id="managementShell">
-      <header class="management-header">
+    <div class="management-shell studio-shell" id="managementShell">
+      <header class="management-header studio-topbar">
         <div class="management-header-left">
           <button class="icon-button admin-mobile-menu-btn" id="adminMobileMenuToggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="managementSidebar">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
@@ -172,100 +192,187 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
           </button>
           <div class="management-title-group">
-            <div class="management-breadcrumb">
+            <div class="management-breadcrumb visually-hidden">
               <span class="eyebrow">PORTFOLIO MANAGEMENT</span>
               <span class="breadcrumb-sep" aria-hidden="true">/</span>
               <span class="breadcrumb-current" id="adminCurrentSectionTitle">Overview</span>
             </div>
-            <h2 id="managementTitle">Portfolio Console</h2>
+            <h2 id="managementTitle">Overview</h2>
+            <p class="studio-page-subtitle" id="adminHeaderPageSubtitle">Snapshot of your live portfolio and workspace.</p>
           </div>
         </div>
         <div class="management-header-actions">
-          <span class="header-session-badge" title="Active browser-local session">
+          <button class="studio-timer-pill" id="adminSessionTimerPill" type="button" title="Session timeout — click to manage" hidden>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span id="adminSessionTimerText">--:--</span>
+          </button>
+          <span class="header-session-badge studio-status-pill" title="Active browser-local session">
             <span class="origin-dot" aria-hidden="true"></span>
             <span>Local session</span>
           </span>
-          <a class="button button-secondary header-site-link" href="index.html">View site ↗</a>
-          <button class="button button-secondary" id="adminDialogLogoutButton" type="button">Log out</button>
+          <button class="icon-button studio-theme-btn" id="adminThemeToggle" type="button" aria-label="Toggle dark mode" aria-pressed="false" title="Toggle light / dark theme">
+            <svg class="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg class="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </button>
+          <button class="studio-user-pill" id="adminHeaderUserPill" type="button" title="Account &amp; Security">
+            <span class="studio-user-avatar" id="adminHeaderUserAvatar" aria-hidden="true">KN</span>
+            <span class="studio-user-meta">
+              <strong id="adminHeaderUserName">Koppala Naveen</strong>
+              <small id="adminHeaderUserEmail">Portfolio Console</small>
+            </span>
+          </button>
+          <a class="button button-secondary header-site-link visually-hidden" href="index.html">View site ↗</a>
+          <button class="button button-secondary visually-hidden" id="adminDialogLogoutButton" type="button">Log out</button>
           <button class="dialog-close" id="closeManagementButton" type="button" aria-label="Close management tools">×</button>
         </div>
       </header>
 
       <div class="management-layout">
         <div class="admin-sidebar-backdrop" id="adminSidebarBackdrop" hidden></div>
-        <nav class="management-tabs" id="managementSidebar" role="tablist" aria-label="Portfolio management sections">
-          <div class="sidebar-group">
-            <span class="sidebar-group-label">Workspace</span>
-            <button type="button" role="tab" id="tab-overview" data-management-tab="overviewPanel" aria-controls="overviewPanel" aria-selected="true" tabindex="0" title="Overview">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-              <span class="nav-label">Overview</span>
-            </button>
-            <button type="button" role="tab" id="tab-analytics" data-management-tab="analyticsPanel" aria-controls="analyticsPanel" aria-selected="false" tabindex="-1" title="Analytics">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-              <span class="nav-label">Analytics</span>
+        <aside class="studio-sidebar" id="managementSidebar">
+          <div class="studio-sidebar-brand">
+            <span class="studio-brand-mark" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            </span>
+            <div class="studio-brand-copy">
+              <strong>Portfolio Studio</strong>
+              <span>Management Console</span>
+            </div>
+          </div>
+          <nav class="management-tabs" role="tablist" aria-label="Portfolio management sections">
+            <div class="sidebar-group">
+              <span class="sidebar-group-label">Workspace</span>
+              <button type="button" role="tab" id="tab-overview" data-management-tab="overviewPanel" aria-controls="overviewPanel" aria-selected="true" tabindex="0" title="Overview">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 9 9h-9z"/></svg>
+                <span class="nav-label">Overview</span>
+              </button>
+              <button type="button" role="tab" id="tab-profile" data-management-tab="profilePanel" aria-controls="profilePanel" aria-selected="false" tabindex="-1" title="Profile & Settings">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span class="nav-label">Profile &amp; Settings</span>
+              </button>
+              <button type="button" role="tab" id="tab-analytics" data-management-tab="analyticsPanel" aria-controls="analyticsPanel" aria-selected="false" tabindex="-1" title="Analytics">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                <span class="nav-label">Analytics</span>
+              </button>
+            </div>
+            <div class="sidebar-group">
+              <span class="sidebar-group-label">Content</span>
+              <button type="button" role="tab" id="tab-sections" data-management-tab="sectionsPanel" aria-controls="sectionsPanel" aria-selected="false" tabindex="-1" title="Sections">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                <span class="nav-label">Sections</span>
+              </button>
+              <button type="button" role="tab" id="tab-projects" data-management-tab="projectsPanel" aria-controls="projectsPanel" aria-selected="false" tabindex="-1" title="Projects">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span class="nav-label">Projects</span>
+              </button>
+              <button type="button" role="tab" id="tab-learning" data-management-tab="learningPanel" aria-controls="learningPanel" aria-selected="false" tabindex="-1" title="Learning">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+                <span class="nav-label">Learning</span>
+              </button>
+              <button type="button" role="tab" id="tab-research" data-management-tab="researchPanel" aria-controls="researchPanel" aria-selected="false" tabindex="-1" title="Research & Publications">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                <span class="nav-label">Research &amp; Publications</span>
+              </button>
+            </div>
+            <div class="sidebar-group">
+              <span class="sidebar-group-label">System &amp; Security</span>
+              <button type="button" role="tab" id="tab-resume" data-management-tab="resumePanel" aria-controls="resumePanel" aria-selected="false" tabindex="-1" title="Resume Management">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
+                <span class="nav-label">Resume Management</span>
+              </button>
+              <button type="button" role="tab" id="tab-backup" data-management-tab="backupPanel" aria-controls="backupPanel" aria-selected="false" tabindex="-1" title="Backup & Restore">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                <span class="nav-label">Backup &amp; Restore</span>
+              </button>
+              <button type="button" role="tab" id="tab-security" data-management-tab="securityPanel" aria-controls="securityPanel" aria-selected="false" tabindex="-1" title="Account & Security">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <span class="nav-label">Account &amp; Security</span>
+              </button>
+            </div>
+          </nav>
+          <div class="studio-sidebar-footer">
+            <a class="studio-sidebar-btn" href="index.html" target="_blank" rel="noopener noreferrer">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              <span class="nav-label">View Live Portfolio</span>
+            </a>
+            <button class="studio-sidebar-btn is-signout" id="adminSidebarLogoutButton" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              <span class="nav-label">Sign Out</span>
             </button>
           </div>
-          <div class="sidebar-group">
-            <span class="sidebar-group-label">Content</span>
-            <button type="button" role="tab" id="tab-projects" data-management-tab="projectsPanel" aria-controls="projectsPanel" aria-selected="false" tabindex="-1" title="Projects">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-              <span class="nav-label">Projects</span>
-            </button>
-            <button type="button" role="tab" id="tab-learning" data-management-tab="learningPanel" aria-controls="learningPanel" aria-selected="false" tabindex="-1" title="Learning">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-              <span class="nav-label">Learning</span>
-            </button>
-            <button type="button" role="tab" id="tab-sections" data-management-tab="sectionsPanel" aria-controls="sectionsPanel" aria-selected="false" tabindex="-1" title="Sections">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-              <span class="nav-label">Sections</span>
-            </button>
-            <button type="button" role="tab" id="tab-research" data-management-tab="researchPanel" aria-controls="researchPanel" aria-selected="false" tabindex="-1" title="Research & Publications">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-              <span class="nav-label">Research &amp; Publications</span>
-            </button>
-          </div>
-          <div class="sidebar-group">
-            <span class="sidebar-group-label">System</span>
-            <button type="button" role="tab" id="tab-resume" data-management-tab="resumePanel" aria-controls="resumePanel" aria-selected="false" tabindex="-1" title="Resume Management">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
-              <span class="nav-label">Resume Management</span>
-            </button>
-            <button type="button" role="tab" id="tab-profile" data-management-tab="profilePanel" aria-controls="profilePanel" aria-selected="false" tabindex="-1" title="Profile">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-              <span class="nav-label">Profile</span>
-            </button>
-            <button type="button" role="tab" id="tab-backup" data-management-tab="backupPanel" aria-controls="backupPanel" aria-selected="false" tabindex="-1" title="Backup & Restore">
-              <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-              <span class="nav-label">Backup &amp; Restore</span>
-            </button>
-          </div>
-        </nav>
+        </aside>
 
         <div class="management-panels">
           <section class="management-panel" id="overviewPanel" role="tabpanel" aria-labelledby="tab-overview">
-            <div class="management-panel-heading">
-              <div>
-                <p class="eyebrow">LOCAL ONLY</p>
-                <h3>Portfolio data overview</h3>
-              </div>
-              <div class="overview-quick-actions">
-                <button class="button button-secondary" type="button" data-quick-tab="tab-projects">Manage Projects →</button>
-                <button class="button button-secondary" type="button" data-quick-tab="tab-sections">Portfolio Sections →</button>
-              </div>
-            </div>
-            <p class="management-help">Counts below are read from this browser's existing IndexedDB records. Built-in defaults and static public markup are identified separately; they are not duplicated as custom sections.</p>
             <div id="overviewMetrics" class="overview-metrics" aria-live="polite"></div>
-            <p id="overviewStatus" class="overview-status" role="status" aria-live="polite">Loading IndexedDB summary…</p>
+
+            <div class="studio-overview-split">
+              <section class="studio-card" aria-labelledby="studioQuickActionsTitle">
+                <div class="studio-card-head">
+                  <h3 id="studioQuickActionsTitle">Quick Actions</h3>
+                  <p>Jump straight into common portfolio updates.</p>
+                </div>
+                <div class="studio-quick-grid">
+                  <button class="studio-quick-tile" type="button" data-quick-tab="tab-projects">
+                    <span class="studio-quick-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                    </span>
+                    <span class="studio-quick-copy">
+                      <strong>Add Project</strong>
+                      <small>Showcase a new build</small>
+                    </span>
+                  </button>
+                  <button class="studio-quick-tile" type="button" data-quick-tab="tab-sections">
+                    <span class="studio-quick-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg>
+                    </span>
+                    <span class="studio-quick-copy">
+                      <strong>Update Skills</strong>
+                      <small>Add or reorder tech stack</small>
+                    </span>
+                  </button>
+                  <button class="studio-quick-tile" type="button" data-quick-tab="tab-resume">
+                    <span class="studio-quick-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    </span>
+                    <span class="studio-quick-copy">
+                      <strong>Upload Resume</strong>
+                      <small>Refresh downloadable CV</small>
+                    </span>
+                  </button>
+                  <button class="studio-quick-tile" type="button" data-quick-tab="tab-security">
+                    <span class="studio-quick-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    </span>
+                    <span class="studio-quick-copy">
+                      <strong>Account &amp; Security</strong>
+                      <small>Timeout &amp; password</small>
+                    </span>
+                  </button>
+                </div>
+              </section>
+
+              <section class="studio-card" aria-labelledby="studioReadinessTitle">
+                <div class="studio-card-head">
+                  <h3 id="studioReadinessTitle">Portfolio Readiness</h3>
+                  <p>Ensure your public site looks complete.</p>
+                </div>
+                <ul class="studio-readiness-list" id="studioReadinessList" aria-live="polite">
+                  <li class="studio-readiness-item is-loading">Checking portfolio status…</li>
+                </ul>
+              </section>
+            </div>
+
+            <p id="overviewStatus" class="overview-status" role="status" aria-live="polite">Loading portfolio summary…</p>
             <section class="overview-source-map" aria-labelledby="overviewSourceMapTitle">
               <h4 id="overviewSourceMapTitle">Where portfolio content is managed</h4>
               <div class="overview-source-grid">
-                <article><h5>Hero, About, Contact and social links</h5><p>Use Profile, or select the matching section from Portfolio Sections. Saved overrides live in <code>settings</code>; otherwise the built-in defaults are shown.</p></article>
-                <article><h5>Projects and Learning</h5><p>Projects and learning entries use their respective management tabs and IndexedDB stores.</p></article>
+                <article><h5>Hero, About, Contact and social links</h5><p>Use Profile &amp; Settings, or select the matching section from Sections. Saved overrides live in <code>settings</code>; otherwise built-in defaults are shown.</p></article>
+                <article><h5>Projects and Learning</h5><p>Projects and learning entries use their respective management tabs.</p></article>
                 <article><h5>Research and Academic Profiles</h5><p>Research sections and papers use <code>sections</code> and <code>sectionEntries</code>; academic profile URLs are part of saved profile settings.</p></article>
                 <article><h5>Resume and managed files</h5><p>Resume metadata is stored separately from its PDF asset. Images and PDFs are stored in <code>assets</code>.</p></article>
-                <article><h5>Services, Skills, Experience, Education and Footer</h5><p>Select each built-in section from Portfolio Sections. Editable values use the existing <code>settings</code> record and built-in defaults.</p></article>
-                <article><h5>Custom sections</h5><p>Portfolio Sections lists built-in content separately from actual records in <code>sections</code> and <code>sectionEntries</code>.</p></article>
-                <article><h5>Contact form</h5><p>Public contact links are in Profile settings. EmailJS remains in the public contact script and is not stored in IndexedDB.</p></article>
+                <article><h5>Services, Skills, Experience, Education and Footer</h5><p>Select each built-in section from Sections. Editable values use the existing <code>settings</code> record and built-in defaults.</p></article>
+                <article><h5>Security &amp; Session Timeout</h5><p>Open Account &amp; Security to configure auto-logout timeout and update your admin password.</p></article>
               </div>
             </section>
             <div class="local-warning">The public site on another visitor's device cannot read data stored in your browser. Export and deploy data separately if you later choose a publishing workflow.</div>
@@ -546,7 +653,6 @@
                   <label>Hero contact CTA destination<select name="heroContactHref"><option value="#contact">Contact</option><option value="#projects">Projects</option><option value="#services">Services</option><option value="#about">About</option></select></label>
                   <label>Hero Resume CTA label<input name="heroResumeLabel" maxlength="100" /></label>
                   <label>Profile caption<input name="profileCaption" maxlength="120" /></label>
-                  <label class="settings-field-full">Meta description<input name="metaDescription" maxlength="300" /></label>
                 </div>
               </div>
 
@@ -583,7 +689,24 @@
                 </div>
               </div>
 
-              <div class="editor-actions"><button class="button button-primary" type="submit">Save profile settings</button><button class="button button-secondary" id="cancelSettingsButton" type="button">Cancel unsaved edits</button></div>
+              <div class="settings-group-card studio-seo-card">
+                <h4 id="profileSeoSettings" tabindex="-1">SEO &amp; Metadata</h4>
+                <p class="studio-card-sub">Controls your search engine description on the live portfolio.</p>
+                <div class="settings-group-grid">
+                  <label class="settings-field-full">SEO Description<textarea name="metaDescription" rows="3" maxlength="300" placeholder="Short summary shown in search results and link previews."></textarea></label>
+                </div>
+              </div>
+
+              <div class="studio-save-bar">
+                <p class="studio-save-note">Changes apply immediately to your live portfolio once saved.</p>
+                <div class="editor-actions">
+                  <button class="button button-secondary" id="cancelSettingsButton" type="button">Cancel unsaved edits</button>
+                  <button class="button button-primary studio-save-btn" type="submit">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                    Save Changes
+                  </button>
+                </div>
+              </div>
               <p id="settingsFormStatus" role="status" aria-live="polite"></p>
             </form>
 
@@ -995,6 +1118,76 @@
               </article>
             </div>
           </section>
+
+          <section class="management-panel" id="securityPanel" role="tabpanel" aria-labelledby="tab-security" hidden>
+            <div class="studio-security-grid">
+              <div class="settings-group-card studio-security-card">
+                <div class="studio-security-card-head">
+                  <div>
+                    <p class="eyebrow">SESSION CONTROL</p>
+                    <h4>Session Timeout</h4>
+                    <p class="studio-card-sub">Choose how long your admin login stays active before signing you out automatically.</p>
+                  </div>
+                  <span class="studio-session-remaining-badge" id="sessionRemainingDisplay" aria-live="polite">Active</span>
+                </div>
+                <form id="sessionTimeoutForm" class="studio-security-form" novalidate>
+                  <label for="securitySessionTimeoutSelect">Auto-logout after</label>
+                  <select id="securitySessionTimeoutSelect" name="sessionTimeoutMinutes">
+                    <option value="15">15 minutes</option>
+                    <option value="30">30 minutes</option>
+                    <option value="60" selected>1 hour</option>
+                    <option value="120">2 hours</option>
+                    <option value="240">4 hours</option>
+                    <option value="480">8 hours</option>
+                    <option value="1440">24 hours</option>
+                  </select>
+                  <p class="field-help">Updates your active session immediately and sets the default timeout for future sign-ins. When the timer reaches zero, you are automatically logged out.</p>
+                  <div class="editor-actions">
+                    <button class="button button-primary" id="saveSessionTimeoutButton" type="submit">Save timeout</button>
+                  </div>
+                  <p id="sessionTimeoutStatus" class="content-admin-status" role="status" aria-live="polite"></p>
+                </form>
+              </div>
+
+              <div class="settings-group-card studio-security-card">
+                <div class="studio-security-card-head">
+                  <div>
+                    <p class="eyebrow">CREDENTIALS</p>
+                    <h4>Update Password</h4>
+                    <p class="studio-card-sub" id="changePasswordHint">Change your admin account password while signed in. Other active devices will be signed out.</p>
+                  </div>
+                </div>
+                <form id="changePasswordForm" class="studio-security-form" novalidate>
+                  <div class="studio-password-field">
+                    <label for="changeCurrentPassword">Current password</label>
+                    <div class="studio-password-input-wrap">
+                      <input id="changeCurrentPassword" name="currentPassword" type="password" autocomplete="current-password" required />
+                      <button class="studio-password-toggle" type="button" data-toggle-password="changeCurrentPassword" aria-label="Show current password">Show</button>
+                    </div>
+                  </div>
+                  <div class="studio-password-field">
+                    <label for="changeNewPassword">New password (12 characters minimum)</label>
+                    <div class="studio-password-input-wrap">
+                      <input id="changeNewPassword" name="newPassword" type="password" autocomplete="new-password" minlength="12" required />
+                      <button class="studio-password-toggle" type="button" data-toggle-password="changeNewPassword" aria-label="Show new password">Show</button>
+                    </div>
+                    <p class="field-help" id="changePasswordStrength">Use at least 12 characters with a mix of letters, numbers, and symbols.</p>
+                  </div>
+                  <div class="studio-password-field">
+                    <label for="changeConfirmPassword">Confirm new password</label>
+                    <div class="studio-password-input-wrap">
+                      <input id="changeConfirmPassword" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" required />
+                      <button class="studio-password-toggle" type="button" data-toggle-password="changeConfirmPassword" aria-label="Show confirm password">Show</button>
+                    </div>
+                  </div>
+                  <div class="editor-actions">
+                    <button class="button button-primary" id="changePasswordButton" type="submit">Update password</button>
+                  </div>
+                  <p id="changePasswordStatus" class="content-admin-status" role="status" aria-live="polite"></p>
+                </form>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -1263,12 +1456,12 @@
   </div>
 
   <script src="portfolio-defaults.js?v=contact-circular-1"></script>
-  <script src="portfolio-config.js?v=centralized-1"></script>
-  <script src="portfolio-store.js?v=centralized-1"></script>
+  <script src="portfolio-config.js?v=studio-security-1"></script>
+  <script src="portfolio-store.js?v=photo-resilience-1"></script>
   <script src="portfolio-research.js?v=research-management-1"></script>
   <script src="portfolio-backup.js?v=centralized-1"></script>
   <script src="image-cropper.js?v=cropper-1"></script>
-  <script src="admin-auth.js?v=centralized-1"></script>
-  <script src="admin-ui.js?v=admin-redesign-2"></script>
+  <script src="admin-auth.js?v=studio-security-1"></script>
+  <script src="admin-ui.js?v=studio-security-1"></script>
 </body>
 </html>

@@ -5,19 +5,66 @@
   const mobileMenuToggle = document.getElementById('adminMobileMenuToggle');
   const sidebarBackdrop = document.getElementById('adminSidebarBackdrop');
   const breadcrumbTitle = document.getElementById('adminCurrentSectionTitle');
+  const headerPageTitle = document.getElementById('managementTitle');
+  const headerPageSubtitle = document.getElementById('adminHeaderPageSubtitle');
+  const themeToggle = document.getElementById('adminThemeToggle');
+  const headerUserPill = document.getElementById('adminHeaderUserPill');
+  const timerPill = document.getElementById('adminSessionTimerPill');
+  const readinessList = document.getElementById('studioReadinessList');
   const overviewMetrics = document.getElementById('overviewMetrics');
+  const THEME_KEY = 'portfolio-admin-theme';
 
-  const tabLabels = new Map([
-    ['overviewPanel', 'Overview'],
-    ['analyticsPanel', 'Visitor Analytics'],
-    ['projectsPanel', 'Projects'],
-    ['learningPanel', 'Learning'],
-    ['sectionsPanel', 'Sections'],
-    ['researchPanel', 'Research & Publications'],
-    ['resumePanel', 'Resume Management'],
-    ['profilePanel', 'Profile'],
-    ['backupPanel', 'Backup & Restore']
+  const tabMeta = new Map([
+    ['overviewPanel', { title: 'Overview', subtitle: 'Snapshot of your live portfolio and workspace.' }],
+    ['profilePanel', { title: 'Profile & Settings', subtitle: 'Update hero identity, social links, photos, and SEO metadata.' }],
+    ['analyticsPanel', { title: 'Visitor Analytics', subtitle: 'Privacy-first traffic insights from your live portfolio.' }],
+    ['projectsPanel', { title: 'Projects', subtitle: 'Add, edit, feature, and publish portfolio builds.' }],
+    ['learningPanel', { title: 'Learning', subtitle: 'Track concepts, practice logs, and technical growth.' }],
+    ['sectionsPanel', { title: 'Sections', subtitle: 'Reorder, edit, hide, or archive built-in and custom sections.' }],
+    ['researchPanel', { title: 'Research & Publications', subtitle: 'Manage papers, academic links, and researcher profiles.' }],
+    ['resumePanel', { title: 'Resume Management', subtitle: 'Upload and preview your downloadable Resume PDF.' }],
+    ['backupPanel', { title: 'Backup & Restore', subtitle: 'Export portable JSON/ZIP backups or restore data safely.' }],
+    ['securityPanel', { title: 'Account & Security', subtitle: 'Manage admin session timeout and update your password.' }]
   ]);
+
+  const tabLabels = new Map([...tabMeta.entries()].map(([id, meta]) => [id, meta.title]));
+
+  function applyTheme(theme) {
+    const isDark = theme === 'dark';
+    document.body.dataset.adminTheme = isDark ? 'dark' : 'light';
+    if (themeToggle) {
+      themeToggle.setAttribute('aria-pressed', String(isDark));
+      themeToggle.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
+    }
+    try {
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  try {
+    applyTheme(localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light');
+  } catch {
+    applyTheme('light');
+  }
+
+  if (themeToggle) {
+    themeToggle.addEventListener('click', () => {
+      applyTheme(document.body.dataset.adminTheme === 'dark' ? 'light' : 'dark');
+    });
+  }
+
+  if (headerUserPill) {
+    headerUserPill.addEventListener('click', () => {
+      document.getElementById('tab-security')?.click();
+    });
+  }
+  if (timerPill) {
+    timerPill.addEventListener('click', () => {
+      document.getElementById('tab-security')?.click();
+    });
+  }
 
   const metricConfig = {
     'Projects': { tone: 'blue', tab: 'tab-projects', icon: 'folder' },
@@ -93,10 +140,71 @@
   });
 
   function syncBreadcrumb() {
-    if (!managementDialog || !breadcrumbTitle) return;
+    if (!managementDialog) return;
     const activeTab = managementDialog.querySelector('[data-management-tab][aria-selected="true"]');
     const panelId = activeTab ? activeTab.dataset.managementTab : 'overviewPanel';
-    breadcrumbTitle.textContent = tabLabels.get(panelId) || 'Overview';
+    const meta = tabMeta.get(panelId) || { title: 'Overview', subtitle: 'Snapshot of your live portfolio and workspace.' };
+    if (breadcrumbTitle) breadcrumbTitle.textContent = meta.title;
+    if (headerPageTitle) headerPageTitle.textContent = meta.title;
+    if (headerPageSubtitle) headerPageSubtitle.textContent = meta.subtitle;
+    if (panelId === 'overviewPanel') {
+      refreshPortfolioReadiness();
+    }
+  }
+
+  async function refreshPortfolioReadiness() {
+    if (!readinessList || !window.PortfolioStore) return;
+    try {
+      const [projects, settings, profilePhoto, resume] = await Promise.all([
+        window.PortfolioStore.listProjects().catch(() => []),
+        window.PortfolioStore.getPortfolioSettings().catch(() => ({})),
+        window.PortfolioStore.getProfilePhoto().catch(() => null),
+        window.PortfolioStore.getResume().catch(() => ({ metadata: null, asset: null }))
+      ]);
+      const publishedProjects = Array.isArray(projects)
+        ? projects.filter((p) => p && p.published === true).length
+        : 0;
+      const social = (settings && settings.socialLinks) || {};
+      const extraSocial = Array.isArray(settings && settings.extraSocialLinks) ? settings.extraSocialLinks : [];
+      const hasSocial = Boolean(
+        String(social.github || '').trim() ||
+        String(social.linkedin || '').trim() ||
+        extraSocial.some((item) => Boolean(String(typeof item === 'string' ? item : (item && item.url) || '').trim()))
+      );
+      const hasResume = Boolean(resume && resume.metadata && resume.asset);
+      const hasPhoto = Boolean(profilePhoto && (profilePhoto.url || profilePhoto.optimizedUrl || profilePhoto.blob));
+      const isCentral = Boolean(window.PortfolioConfig && window.PortfolioConfig.isCentralizedEnabled());
+
+      const items = [
+        { label: isCentral ? 'Site published live' : 'Local workspace active', ready: true, badge: isCentral ? 'Ready' : 'Local' },
+        { label: 'Profile photo uploaded', ready: hasPhoto, badge: hasPhoto ? 'Ready' : 'Missing' },
+        { label: 'Resume / CV uploaded', ready: hasResume, badge: hasResume ? 'Ready' : 'Pending' },
+        { label: 'Social links configured', ready: hasSocial, badge: hasSocial ? 'Ready' : 'Pending' },
+        { label: 'Projects added', ready: publishedProjects > 0, badge: publishedProjects > 0 ? 'Ready' : 'Pending' }
+      ];
+
+      readinessList.replaceChildren();
+      items.forEach((item) => {
+        const li = document.createElement('li');
+        li.className = `studio-readiness-item ${item.ready ? 'is-ready' : 'is-pending'}`;
+        const icon = document.createElement('span');
+        icon.className = 'studio-readiness-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = item.ready
+          ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
+          : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+        const label = document.createElement('span');
+        label.className = 'studio-readiness-label';
+        label.textContent = item.label;
+        const status = document.createElement('span');
+        status.className = 'studio-readiness-status';
+        status.textContent = item.badge;
+        li.append(icon, label, status);
+        readinessList.append(li);
+      });
+    } catch {
+      // Keep quiet on readiness check failure
+    }
   }
 
   if (managementDialog) {
@@ -184,7 +292,10 @@
   }
 
   if (overviewMetrics && 'MutationObserver' in window) {
-    const observer = new MutationObserver(() => enhanceOverviewMetrics());
+    const observer = new MutationObserver(() => {
+      enhanceOverviewMetrics();
+      refreshPortfolioReadiness();
+    });
     observer.observe(overviewMetrics, { childList: true });
     enhanceOverviewMetrics();
   }
